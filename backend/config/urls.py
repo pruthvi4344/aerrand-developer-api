@@ -1,5 +1,6 @@
-from django.urls import path
+from django.urls import include, path
 
-urlpatterns: list = [
+urlpatterns = [
+    path("v1/auth/", include("accounts.urls")),
     # v1 API routes go here, e.g. path("v1/", include("developer.urls")),
 ]
