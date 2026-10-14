@@ -1,0 +1,23 @@
+# Core API
+Django>=5.2,<5.3
+djangorestframework>=3.16,<3.17
+django-mongodb-backend>=5.2,<5.3
+
+# Rate limiting (Redis)
+django-redis>=5.4
+redis>=5.0
+
+# Payments, security, validation
+stripe>=10
+cryptography>=43
+phonenumbers>=8.13
+requests>=2.32
+
+# Config / server
+python-dotenv>=1.0
+gunicorn>=23
+
+# Testing / linting
+pytest>=8
+pytest-django>=4.9
+ruff>=0.6
