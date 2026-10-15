@@ -22,6 +22,7 @@ INSTALLED_APPS = [
     "config.apps.MongoAuthConfig",
     "rest_framework",
     "developer",
+    "accounts",
 ]
 
 MIDDLEWARE = [
