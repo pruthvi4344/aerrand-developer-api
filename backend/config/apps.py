@@ -1,3 +1,4 @@
+from django.contrib.admin.apps import AdminConfig
 from django.contrib.auth.apps import AuthConfig
 from django.contrib.contenttypes.apps import ContentTypesConfig
 
@@ -9,4 +10,8 @@ class MongoAuthConfig(AuthConfig):
 
 
 class MongoContentTypesConfig(ContentTypesConfig):
+    default_auto_field = OBJECT_ID_FIELD
+
+
+class MongoAdminConfig(AdminConfig):
     default_auto_field = OBJECT_ID_FIELD

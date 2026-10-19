@@ -4,7 +4,13 @@ import { useDashboard } from '../DashboardLayout';
 import { Chip, HttpStatus, PageHeader, Skeleton, money, timeAgo, useLoad } from '../ui';
 
 export default function OverviewPage() {
-  const { user, showTest } = useDashboard();
+  const { user, approved, showTest, verificationStatus } = useDashboard();
+  const approvalText: Record<string, string> = {
+    not_submitted: 'Tell us about your business and share your LinkedIn profile.',
+    pending: 'We’re reviewing your details. We’ll email you.',
+    more_info: 'We need a little more information from you.',
+    rejected: 'We couldn’t verify you yet. See the note and resubmit.',
+  };
   const { data } = useLoad(
     () => Promise.all([listKeys(), listEndpoints(), listAerrands(true), listLogs('all'), getWallet()]),
     [],
@@ -21,10 +27,16 @@ export default function OverviewPage() {
 
   const steps = [
     { done: true, title: 'Create your account', text: 'Done. Welcome aboard.' },
-    { done: activeKeys.some((k) => k.environment === 'test'), title: 'Create a test key', text: 'Test keys book pretend deliveries.', to: '/dashboard/api-keys' },
-    { done: endpoints.length > 0, title: 'Add a webhook', text: 'So your system hears about every step.', to: '/dashboard/webhooks' },
-    { done: testBooked, title: 'Book a test aerrand', text: 'Quote, then book, using the quickstart.', to: '/dashboard/docs' },
-    { done: liveKey, title: 'Go live', text: 'Create a live key and top up your wallet.', to: '/dashboard/api-keys' },
+    {
+      done: approved,
+      title: 'Verify your business',
+      text: approved ? 'Your business is approved.' : approvalText[verificationStatus],
+      to: verificationStatus === 'pending' ? undefined : '/dashboard/verification',
+    },
+    { done: approved && activeKeys.some((k) => k.environment === 'test'), title: 'Create a test key', text: 'Test keys book pretend deliveries.', to: '/dashboard/api-keys', disabled: !approved },
+    { done: approved && endpoints.length > 0, title: 'Add a webhook', text: 'So your system hears about every step.', to: '/dashboard/webhooks', disabled: !approved },
+    { done: approved && testBooked, title: 'Book a test aerrand', text: 'Quote, then book, using the quickstart.', to: '/dashboard/docs' },
+    { done: approved && liveKey, title: 'Go live', text: 'Create a live key and top up your wallet.', to: '/dashboard/api-keys', disabled: !approved },
   ];
   const doneCount = steps.filter((s) => s.done).length;
   const firstName = user.name.split(' ')[0];
@@ -45,13 +57,13 @@ export default function OverviewPage() {
         </div>
         <ol className="db-steps">
           {steps.map((s) => (
-            <li key={s.title} className={s.done ? 'is-done' : ''}>
+            <li key={s.title} className={s.done ? 'is-done' : s.disabled ? 'is-locked' : ''}>
               <span className="db-step-mark" aria-hidden="true" />
               <span>
                 <strong>{s.title}</strong>
                 <small>{s.text}</small>
               </span>
-              {!s.done && s.to && (
+              {!s.done && s.to && !s.disabled && (
                 <Link className="db-btn db-btn--ghost db-btn--sm" to={s.to}>
                   Start
                 </Link>

@@ -50,3 +50,36 @@ class RegisterSerializer(serializers.Serializer):
 class LoginSerializer(serializers.Serializer):
     email = serializers.EmailField()
     password = serializers.CharField(write_only=True)
+
+
+LINKEDIN_RE = r"^https://(www\.|[a-z]{2}\.)?linkedin\.com/in/[A-Za-z0-9\-_%]{3,100}/?$"
+
+
+class VerificationSerializer(serializers.Serializer):
+    """The business's verification form. Same rules as the form in the dashboard."""
+
+    business_name = serializers.CharField(max_length=150)
+    website = serializers.CharField(max_length=300, required=False, allow_blank=True)
+    business_type = serializers.CharField(max_length=60, required=False, allow_blank=True)
+    city = serializers.CharField(max_length=100, required=False, allow_blank=True)
+    monthly_volume = serializers.CharField(max_length=60, required=False, allow_blank=True)
+    description = serializers.CharField(min_length=20, max_length=500)
+    applicant_name = serializers.CharField(max_length=150)
+    applicant_title = serializers.CharField(max_length=150, required=False, allow_blank=True)
+    linkedin_url = serializers.RegexField(
+        LINKEDIN_RE, max_length=300,
+        error_messages={"invalid": "Enter your LinkedIn profile link, like https://www.linkedin.com/in/your-name"},
+    )
+    phone = serializers.CharField(max_length=40, required=False, allow_blank=True)
+    confirmed = serializers.BooleanField()
+
+    def validate_website(self, value):
+        value = value.strip()
+        if value and not value.startswith(("http://", "https://")):
+            raise serializers.ValidationError("The website must start with http:// or https://")
+        return value
+
+    def validate_confirmed(self, value):
+        if not value:
+            raise serializers.ValidationError("Please confirm you can act for this business.")
+        return value
