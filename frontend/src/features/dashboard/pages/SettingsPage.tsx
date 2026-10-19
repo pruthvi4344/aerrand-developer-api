@@ -1,8 +1,8 @@
 import { useDashboard } from '../DashboardLayout';
-import { Chip, PageHeader } from '../ui';
+import { PageHeader } from '../ui';
 
 export default function SettingsPage() {
-  const { user, approved } = useDashboard();
+  const { user } = useDashboard();
   return (
     <>
       <PageHeader title="Settings" description="Your account and business details." />
@@ -18,14 +18,8 @@ export default function SettingsPage() {
               <dd>{user.business}</dd>
             </div>
             <div>
-              <dt>Approval</dt>
-              <dd>
-                <Chip tone={approved ? 'good' : 'warn'}>{approved ? 'Approved' : 'Pending approval'}</Chip>
-              </dd>
-            </div>
-            <div>
               <dt>API access</dt>
-              <dd>{approved ? 'On' : 'Turns on after approval'}</dd>
+              <dd>On</dd>
             </div>
           </dl>
         </section>

@@ -1,10 +1,11 @@
-// Mock authentication for the frontend-first phase.
-// Replace these two functions with real API calls once the backend exists:
-//   signIn   -> POST /custom-user/sign_in/
-//   register -> POST /custom-user/sign_up/
-// Demo only: this mock keeps accounts in the browser. Never store real passwords like this.
+// Authentication against the Django backend (accounts app):
+//   register -> POST /v1/auth/register/
+//   signIn   -> POST /v1/auth/login/
+//   current  -> GET  /v1/auth/me/
+// Accounts live in MongoDB (auth_user + aerrand_users). The browser keeps only the
+// signed login token so a refresh doesn't log you out; never user details or passwords.
 
-export type ApprovalStatus = 'approved' | 'pending';
+export type ApprovalStatus = 'approved' | 'pending' | 'rejected';
 
 export interface AuthUser {
   name: string;
@@ -20,90 +21,107 @@ export interface RegisterInput {
   password: string;
 }
 
+// A real account in the database (created with `python manage.py create_demo_user`).
 export const DEMO_ACCOUNT = { email: 'demo@acme.dev', password: 'portkey123' };
 
-const USERS_KEY = 'pk-mock-users';
-const SESSION_KEY = 'pk-session';
+const TOKEN_KEY = 'pk-token';
 
-type StoredUser = AuthUser & { password: string };
-
-const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-
-function loadUsers(): Record<string, StoredUser> {
-  try {
-    return JSON.parse(localStorage.getItem(USERS_KEY) || '{}');
-  } catch {
-    return {};
-  }
+// Remove data left behind by the old browser-only mock.
+try {
+  localStorage.removeItem('pk-mock-users');
+  localStorage.removeItem('pk-session');
+  sessionStorage.removeItem('pk-session');
+} catch {
+  /* storage blocked */
 }
 
-function saveUsers(users: Record<string, StoredUser>) {
+export function getToken(): string | null {
   try {
-    localStorage.setItem(USERS_KEY, JSON.stringify(users));
-  } catch {
-    /* storage blocked: the mock still works for this page load */
-  }
-}
-
-function startSession(user: AuthUser, remember: boolean) {
-  try {
-    const store = remember ? localStorage : sessionStorage;
-    store.setItem(SESSION_KEY, JSON.stringify({ user, token: `mock_${Math.random().toString(36).slice(2)}` }));
-  } catch {
-    /* ignore */
-  }
-}
-
-export function currentSession(): AuthUser | null {
-  try {
-    const raw = sessionStorage.getItem(SESSION_KEY) || localStorage.getItem(SESSION_KEY);
-    return raw ? (JSON.parse(raw).user as AuthUser) : null;
+    return sessionStorage.getItem(TOKEN_KEY) || localStorage.getItem(TOKEN_KEY);
   } catch {
     return null;
   }
 }
 
-export function signOut() {
+function saveToken(token: string, remember: boolean) {
   try {
-    sessionStorage.removeItem(SESSION_KEY);
-    localStorage.removeItem(SESSION_KEY);
+    (remember ? localStorage : sessionStorage).setItem(TOKEN_KEY, token);
+  } catch {
+    /* storage blocked: you stay signed in until the page reloads */
+  }
+}
+
+function clearToken() {
+  try {
+    sessionStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(TOKEN_KEY);
   } catch {
     /* ignore */
   }
 }
 
-export async function signIn(email: string, password: string, remember = false): Promise<AuthUser> {
-  await wait(900);
-  const key = email.trim().toLowerCase();
-
-  if (key === DEMO_ACCOUNT.email && password === DEMO_ACCOUNT.password) {
-    const user: AuthUser = { name: 'Demo Developer', email: key, business: 'Acme Store', approvalStatus: 'approved' };
-    startSession(user, remember);
-    return user;
+// Turns a Django REST Framework error body into one readable sentence.
+function errorMessage(body: unknown, fallback: string): string {
+  if (body && typeof body === 'object') {
+    const data = body as Record<string, unknown>;
+    if (typeof data.detail === 'string') return data.detail;
+    for (const value of Object.values(data)) {
+      if (Array.isArray(value) && typeof value[0] === 'string') return value[0];
+    }
   }
+  return fallback;
+}
 
-  const found = loadUsers()[key];
-  if (!found || found.password !== password) {
-    throw new Error("That email and password don't match an account. Check them, or use the demo account.");
+async function request(path: string, options: RequestInit = {}) {
+  let response: Response;
+  try {
+    response = await fetch(path, {
+      ...options,
+      headers: { 'Content-Type': 'application/json', ...options.headers },
+    });
+  } catch {
+    throw new Error('Cannot reach the server. Check that the backend is running.');
   }
-  const { password: _ignored, ...user } = found;
-  startSession(user, remember);
-  return user;
+  const body = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(errorMessage(body, 'Something went wrong. Try again.'));
+  return body;
 }
 
 export async function register(input: RegisterInput): Promise<AuthUser> {
-  await wait(1100);
-  const key = input.email.trim().toLowerCase();
-  const users = loadUsers();
+  const data = await request('/v1/auth/register/', {
+    method: 'POST',
+    body: JSON.stringify({
+      name: input.name.trim(),
+      business: input.business.trim(),
+      email: input.email.trim().toLowerCase(),
+      password: input.password,
+    }),
+  });
+  saveToken(data.token, false);
+  return data.user;
+}
 
-  if (users[key] || key === DEMO_ACCOUNT.email) {
-    throw new Error('An account with this email already exists. Sign in instead.');
+export async function signIn(email: string, password: string, remember = false): Promise<AuthUser> {
+  const data = await request('/v1/auth/login/', {
+    method: 'POST',
+    body: JSON.stringify({ email: email.trim().toLowerCase(), password }),
+  });
+  saveToken(data.token, remember);
+  return data.user;
+}
+
+// Asks the backend who is signed in. Returns null when there is no valid token.
+export async function currentSession(): Promise<AuthUser | null> {
+  const token = getToken();
+  if (!token) return null;
+  try {
+    return await request('/v1/auth/me/', { headers: { Authorization: `Bearer ${token}` } });
+  } catch {
+    clearToken();
+    return null;
   }
+}
 
-  // New businesses start as "pending" until Aerrand approves them (matches the TRD approval flow).
-  const user: AuthUser = { name: input.name.trim(), email: key, business: input.business.trim(), approvalStatus: 'pending' };
-  users[key] = { ...user, password: input.password };
-  saveUsers(users);
-  startSession(user, false);
-  return user;
+export function signOut() {
+  clearToken();
 }

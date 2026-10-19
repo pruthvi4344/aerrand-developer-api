@@ -4,7 +4,7 @@ import { useDashboard } from '../DashboardLayout';
 import { Chip, HttpStatus, PageHeader, Skeleton, money, timeAgo, useLoad } from '../ui';
 
 export default function OverviewPage() {
-  const { user, approved, showTest } = useDashboard();
+  const { user, showTest } = useDashboard();
   const { data } = useLoad(
     () => Promise.all([listKeys(), listEndpoints(), listAerrands(true), listLogs('all'), getWallet()]),
     [],
@@ -21,11 +21,10 @@ export default function OverviewPage() {
 
   const steps = [
     { done: true, title: 'Create your account', text: 'Done. Welcome aboard.' },
-    { done: approved, title: 'Get approved', text: approved ? 'Your business is approved.' : 'We’re reviewing your business. We’ll email you.' },
-    { done: approved && activeKeys.some((k) => k.environment === 'test'), title: 'Create a test key', text: 'Test keys book pretend deliveries.', to: '/dashboard/api-keys', disabled: !approved },
-    { done: approved && endpoints.length > 0, title: 'Add a webhook', text: 'So your system hears about every step.', to: '/dashboard/webhooks', disabled: !approved },
-    { done: approved && testBooked, title: 'Book a test aerrand', text: 'Quote, then book, using the quickstart.', to: '/dashboard/docs' },
-    { done: approved && liveKey, title: 'Go live', text: 'Create a live key and top up your wallet.', to: '/dashboard/api-keys', disabled: !approved },
+    { done: activeKeys.some((k) => k.environment === 'test'), title: 'Create a test key', text: 'Test keys book pretend deliveries.', to: '/dashboard/api-keys' },
+    { done: endpoints.length > 0, title: 'Add a webhook', text: 'So your system hears about every step.', to: '/dashboard/webhooks' },
+    { done: testBooked, title: 'Book a test aerrand', text: 'Quote, then book, using the quickstart.', to: '/dashboard/docs' },
+    { done: liveKey, title: 'Go live', text: 'Create a live key and top up your wallet.', to: '/dashboard/api-keys' },
   ];
   const doneCount = steps.filter((s) => s.done).length;
   const firstName = user.name.split(' ')[0];
@@ -46,13 +45,13 @@ export default function OverviewPage() {
         </div>
         <ol className="db-steps">
           {steps.map((s) => (
-            <li key={s.title} className={s.done ? 'is-done' : s.disabled ? 'is-locked' : ''}>
+            <li key={s.title} className={s.done ? 'is-done' : ''}>
               <span className="db-step-mark" aria-hidden="true" />
               <span>
                 <strong>{s.title}</strong>
                 <small>{s.text}</small>
               </span>
-              {!s.done && s.to && !s.disabled && (
+              {!s.done && s.to && (
                 <Link className="db-btn db-btn--ghost db-btn--sm" to={s.to}>
                   Start
                 </Link>
