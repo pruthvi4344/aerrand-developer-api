@@ -1,5 +1,7 @@
 import { useEffect } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import AdminLayout, { AdminPlaceholder } from './features/admin/AdminLayout';
+import BusinessVerificationPage from './features/admin/BusinessVerificationPage';
 import AuthPage from './features/auth/AuthPage';
 import DashboardLayout from './features/dashboard/DashboardLayout';
 import AerrandsPage from './features/dashboard/pages/AerrandsPage';
@@ -8,6 +10,7 @@ import DocsPage from './features/dashboard/pages/DocsPage';
 import LogsPage from './features/dashboard/pages/LogsPage';
 import OverviewPage from './features/dashboard/pages/OverviewPage';
 import SettingsPage from './features/dashboard/pages/SettingsPage';
+import VerificationPage from './features/dashboard/pages/VerificationPage';
 import WalletPage from './features/dashboard/pages/WalletPage';
 import WebhooksPage from './features/dashboard/pages/WebhooksPage';
 import LandingPage from './pages/landing/LandingPage';
@@ -29,7 +32,6 @@ export function AppRoutes() {
         <Route path="/" element={<LandingPage />} />
         <Route path="/login" element={<AuthPage initialMode="signin" />} />
         <Route path="/register" element={<AuthPage initialMode="register" />} />
-        {/* DashboardLayout redirects to /login when nobody is signed in. */}
         <Route path="/dashboard" element={<DashboardLayout />}>
           <Route index element={<OverviewPage />} />
           <Route path="api-keys" element={<ApiKeysPage />} />
@@ -38,7 +40,17 @@ export function AppRoutes() {
           <Route path="docs" element={<DocsPage />} />
           <Route path="aerrands" element={<AerrandsPage />} />
           <Route path="wallet" element={<WalletPage />} />
+          <Route path="verification" element={<VerificationPage />} />
           <Route path="settings" element={<SettingsPage />} />
+        </Route>
+        {/* Aerrand admin page. Sign-in uses the aerrand_admins collection. */}
+        <Route path="/admin" element={<AdminLayout />}>
+          <Route index element={<Navigate to="verification" replace />} />
+          <Route path="verification" element={<BusinessVerificationPage />} />
+          <Route path="overview" element={<AdminPlaceholder title="Overview" />} />
+          <Route path="businesses" element={<AdminPlaceholder title="Businesses" />} />
+          <Route path="api-usage" element={<AdminPlaceholder title="API usage" />} />
+          <Route path="settings" element={<AdminPlaceholder title="Settings" />} />
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>

@@ -2,6 +2,8 @@ import { FormEvent, useState } from 'react';
 import { createKey, confirmPassword, listKeys, revokeKey, rotateKey } from '../dashboardApi';
 import { ApiKey, CreatedKey, Environment, Scope, SCOPES } from '../types';
 import { Chip, CopyField, EmptyState, EnvChip, ErrorBox, Modal, PageHeader, Skeleton, shortDate, timeAgo, useLoad, useToast } from '../ui';
+import { useDashboard } from '../DashboardLayout';
+import Locked from './Locked';
 
 type Action = { kind: 'create' } | { kind: 'rotate'; key: ApiKey } | { kind: 'revoke'; key: ApiKey };
 
@@ -13,12 +15,14 @@ const STATUS: Record<ApiKey['status'], { tone: 'good' | 'warn' | 'neutral' | 'ba
 };
 
 export default function ApiKeysPage() {
+  const { approved } = useDashboard();
   const toast = useToast();
   const { data: keys, setData, loading, error, reload } = useLoad(listKeys);
   const [action, setAction] = useState<Action | null>(null);
   const [verified, setVerified] = useState(false); // password confirmed in the last 5 minutes
   const [revealed, setRevealed] = useState<CreatedKey | null>(null);
 
+  if (!approved) return <Locked feature="API keys" />;
 
   const visible = keys ?? [];
   const live = visible.filter((k) => k.status !== 'revoked');

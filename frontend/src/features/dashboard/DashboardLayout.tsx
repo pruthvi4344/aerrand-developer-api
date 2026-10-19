@@ -1,11 +1,16 @@
 import { createContext, useContext, useEffect, useState } from 'react';
+import { art } from '../../pages/landing/media';
 import { Link, NavLink, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { AuthUser, currentSession, signOut } from '../auth/authService';
+import { VerificationRequest, VerificationStatus, getMyVerification, onVerificationsChanged } from '../verification/verificationApi';
 import { Icon, Toggle, ToastProvider } from './ui';
 import './dashboard.css';
 
 interface DashboardState {
   user: AuthUser;
+  approved: boolean;
+  verification: VerificationRequest | null;
+  verificationStatus: VerificationStatus;
   showTest: boolean;
   setShowTest: (v: boolean) => void;
 }
@@ -17,20 +22,21 @@ export function useDashboard() {
   return v;
 }
 
-const NAV: { group: string; items: { to: string; label: string; icon: string }[] }[] = [
+const NAV: { group: string; items: { to: string; label: string; icon: string; dev?: boolean }[] }[] = [
   { group: '', items: [{ to: '/dashboard', label: 'Overview', icon: 'overview' }] },
   {
     group: 'Developers',
     items: [
-      { to: '/dashboard/api-keys', label: 'API keys', icon: 'keys' },
-      { to: '/dashboard/webhooks', label: 'Webhooks', icon: 'webhooks' },
-      { to: '/dashboard/logs', label: 'API logs', icon: 'logs' },
+      { to: '/dashboard/api-keys', label: 'API keys', icon: 'keys', dev: true },
+      { to: '/dashboard/webhooks', label: 'Webhooks', icon: 'webhooks', dev: true },
+      { to: '/dashboard/logs', label: 'API logs', icon: 'logs', dev: true },
       { to: '/dashboard/docs', label: 'Docs', icon: 'docs' },
     ],
   },
   {
     group: 'Business',
     items: [
+      { to: '/dashboard/verification', label: 'Verification', icon: 'verify' },
       { to: '/dashboard/aerrands', label: 'Aerrands', icon: 'aerrands' },
       { to: '/dashboard/wallet', label: 'Wallet', icon: 'wallet' },
       { to: '/dashboard/settings', label: 'Settings', icon: 'settings' },
@@ -40,11 +46,64 @@ const NAV: { group: string; items: { to: string; label: string; icon: string }[]
 
 const TEST_KEY = 'pk-show-test';
 
+const STATUS_PILL: Record<VerificationStatus, { tone: 'ok' | 'wait' | 'bad'; label: string }> = {
+  not_submitted: { tone: 'wait', label: 'Not verified' },
+  pending: { tone: 'wait', label: 'In review' },
+  more_info: { tone: 'bad', label: 'Action needed' },
+  approved: { tone: 'ok', label: 'Approved' },
+  rejected: { tone: 'bad', label: 'Not approved' },
+};
+
+const BANNER: Record<Exclude<VerificationStatus, 'approved'>, { image: string; title: string; text: string; cta: string }> = {
+  not_submitted: {
+    image: 'shield',
+    title: 'Verify your business to unlock the API',
+    text: 'Tell us about your business and share your LinkedIn profile. It takes about 2 minutes, and our team usually reviews it within 1–2 business days.',
+    cta: 'Start verification',
+  },
+  pending: {
+    image: 'stopwatch',
+    title: 'We’re reviewing your business',
+    text: 'You can explore the dashboard and read the docs while you wait. API keys and webhooks unlock as soon as you’re approved.',
+    cta: 'View your request',
+  },
+  more_info: {
+    image: 'bell',
+    title: 'We need a little more information',
+    text: '',
+    cta: 'Update your details',
+  },
+  rejected: {
+    image: 'locked',
+    title: 'We couldn’t verify your business',
+    text: '',
+    cta: 'See details',
+  },
+};
+
+function VerificationBanner({ status, message }: { status: VerificationStatus; message: string | null }) {
+  if (status === 'approved') return null;
+  const b = BANNER[status];
+  return (
+    <div className={`db-banner db-banner--${status}`} role="status">
+      <img src={art(b.image)} alt="" width={40} height={40} />
+      <div>
+        <strong>{b.title}</strong>
+        <p>{b.text || message}</p>
+      </div>
+      <Link to="/dashboard/verification" className="db-btn db-btn--primary db-btn--sm">
+        {b.cta}
+      </Link>
+    </div>
+  );
+}
+
 export default function DashboardLayout() {
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const [user, setUser] = useState<AuthUser | null | undefined>(undefined);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [verification, setVerification] = useState<VerificationRequest | null>(null);
   const [showTest, setShowTestState] = useState(() => {
     try {
       return localStorage.getItem(TEST_KEY) !== '0';
@@ -61,6 +120,15 @@ export default function DashboardLayout() {
   }, []);
 
   useEffect(() => setMenuOpen(false), [pathname]);
+
+  // Load the verification status from the backend. It is checked again on every page change
+  // (and right after the business submits), so an approval in Django admin shows up quickly.
+  useEffect(() => {
+    if (!user) return;
+    const read = () => getMyVerification().then(setVerification).catch(() => {});
+    read();
+    return onVerificationsChanged(read);
+  }, [user, pathname]);
 
   function setShowTest(v: boolean) {
     setShowTestState(v);
@@ -79,6 +147,8 @@ export default function DashboardLayout() {
   if (user === undefined) return <div className="db-boot" aria-busy="true" />;
   if (!user) return <Navigate to="/login" replace />;
 
+  const verificationStatus: VerificationStatus = user.approvalStatus === 'approved' ? 'approved' : (verification?.status ?? 'not_submitted');
+  const approved = verificationStatus === 'approved';
   const initials = user.name
     .split(' ')
     .map((p) => p[0])
@@ -88,7 +158,7 @@ export default function DashboardLayout() {
 
   return (
     <ToastProvider>
-      <Ctx.Provider value={{ user, showTest, setShowTest }}>
+      <Ctx.Provider value={{ user, approved, verification, verificationStatus, showTest, setShowTest }}>
         <div className={`db${menuOpen ? ' is-menu' : ''}`}>
           <aside className="db-side" aria-label="Dashboard">
             <Link to="/" className="db-logo" aria-label="Aerrand home">
@@ -108,6 +178,11 @@ export default function DashboardLayout() {
                     <NavLink key={item.to} to={item.to} end={item.to === '/dashboard'} className="db-nav-link">
                       <Icon name={item.icon} />
                       <span>{item.label}</span>
+                      {item.dev && !approved && (
+                        <svg className="db-lock" viewBox="0 0 16 16" aria-label="Needs approval">
+                          <path d="M4 7V5a4 4 0 0 1 8 0v2M3 7h10v7H3z" />
+                        </svg>
+                      )}
                     </NavLink>
                   ))}
                 </div>
@@ -140,9 +215,12 @@ export default function DashboardLayout() {
               </button>
               <div className="db-top-title">
                 <strong>{user.business}</strong>
+                <span className={`db-status db-status--${STATUS_PILL[verificationStatus].tone}`}>{STATUS_PILL[verificationStatus].label}</span>
               </div>
               <Toggle checked={showTest} onChange={setShowTest} label="Show test data" />
             </header>
+
+            {!approved && !pathname.startsWith('/dashboard/verification') && <VerificationBanner status={verificationStatus} message={verification?.messageToBusiness ?? null} />}
 
             <main className="db-content" id="db-content">
               <Outlet />

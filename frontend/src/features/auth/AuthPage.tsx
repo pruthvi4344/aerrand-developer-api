@@ -244,24 +244,24 @@ export default function AuthPage({ initialMode = 'signin' }: { initialMode?: Mod
               <div className="pk-done" role="status">
                 <h2>You're registered</h2>
                 <p className="pk-sub">
-                  {registered.business} has a developer account. You can start right away.
+                  {registered.business} has a developer account. <span className="pk-chip">Not verified yet</span>
                 </p>
                 <ol className="pk-steps">
                   <li>
-                    <strong>Create a test key</strong>
-                    <span>Test keys book pretend deliveries. No drivers, no real money.</span>
+                    <strong>Verify your business</strong>
+                    <span>A short form and your LinkedIn profile. No documents needed.</span>
                   </li>
                   <li>
-                    <strong>Book a test aerrand</strong>
-                    <span>Follow the quickstart in the docs.</span>
+                    <strong>We review it</strong>
+                    <span>Usually 1–2 business days. We email {registered.email} when it's done.</span>
                   </li>
                   <li>
-                    <strong>Go live</strong>
-                    <span>Create a live key when you're ready for real deliveries.</span>
+                    <strong>Create your API keys</strong>
+                    <span>Start with a test key: fake drivers, no real money.</span>
                   </li>
                 </ol>
-                <button type="button" className="pk-submit" onClick={() => navigate('/dashboard')}>
-                  <span>Open the dashboard</span>
+                <button type="button" className="pk-submit" onClick={() => navigate('/dashboard/verification')}>
+                  <span>Verify my business</span>
                 </button>
                 <button type="button" className="pk-link" onClick={() => switchMode('signin')}>
                   Back to sign in
@@ -274,7 +274,7 @@ export default function AuthPage({ initialMode = 'signin' }: { initialMode?: Mod
                 </h2>
                 <p className="pk-sub">
                   {isRegister
-                    ? 'Register your business and create API keys straight away.'
+                    ? 'Register your business to get test keys today. Live keys unlock after approval.'
                     : 'Sign in to manage API keys, webhooks and deliveries.'}
                 </p>
 
