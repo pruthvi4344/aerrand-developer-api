@@ -1,13 +1,11 @@
 import { createContext, useContext, useEffect, useState } from 'react';
 import { Link, NavLink, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { AuthUser, currentSession, signOut } from '../auth/authService';
-import { MOCK_MODE } from './dashboardApi';
 import { Icon, Toggle, ToastProvider } from './ui';
 import './dashboard.css';
 
 interface DashboardState {
   user: AuthUser;
-  approved: boolean;
   showTest: boolean;
   setShowTest: (v: boolean) => void;
 }
@@ -19,14 +17,14 @@ export function useDashboard() {
   return v;
 }
 
-const NAV: { group: string; items: { to: string; label: string; icon: string; dev?: boolean }[] }[] = [
+const NAV: { group: string; items: { to: string; label: string; icon: string }[] }[] = [
   { group: '', items: [{ to: '/dashboard', label: 'Overview', icon: 'overview' }] },
   {
     group: 'Developers',
     items: [
-      { to: '/dashboard/api-keys', label: 'API keys', icon: 'keys', dev: true },
-      { to: '/dashboard/webhooks', label: 'Webhooks', icon: 'webhooks', dev: true },
-      { to: '/dashboard/logs', label: 'API logs', icon: 'logs', dev: true },
+      { to: '/dashboard/api-keys', label: 'API keys', icon: 'keys' },
+      { to: '/dashboard/webhooks', label: 'Webhooks', icon: 'webhooks' },
+      { to: '/dashboard/logs', label: 'API logs', icon: 'logs' },
       { to: '/dashboard/docs', label: 'Docs', icon: 'docs' },
     ],
   },
@@ -47,7 +45,6 @@ export default function DashboardLayout() {
   const { pathname } = useLocation();
   const [user, setUser] = useState<AuthUser | null | undefined>(undefined);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [previewApproved, setPreviewApproved] = useState(false);
   const [showTest, setShowTestState] = useState(() => {
     try {
       return localStorage.getItem(TEST_KEY) !== '0';
@@ -82,7 +79,6 @@ export default function DashboardLayout() {
   if (user === undefined) return <div className="db-boot" aria-busy="true" />;
   if (!user) return <Navigate to="/login" replace />;
 
-  const approved = user.approvalStatus === 'approved' || previewApproved;
   const initials = user.name
     .split(' ')
     .map((p) => p[0])
@@ -92,7 +88,7 @@ export default function DashboardLayout() {
 
   return (
     <ToastProvider>
-      <Ctx.Provider value={{ user, approved, showTest, setShowTest }}>
+      <Ctx.Provider value={{ user, showTest, setShowTest }}>
         <div className={`db${menuOpen ? ' is-menu' : ''}`}>
           <aside className="db-side" aria-label="Dashboard">
             <Link to="/" className="db-logo" aria-label="Aerrand home">
@@ -112,11 +108,6 @@ export default function DashboardLayout() {
                     <NavLink key={item.to} to={item.to} end={item.to === '/dashboard'} className="db-nav-link">
                       <Icon name={item.icon} />
                       <span>{item.label}</span>
-                      {item.dev && !approved && (
-                        <svg className="db-lock" viewBox="0 0 16 16" aria-label="Needs approval">
-                          <path d="M4 7V5a4 4 0 0 1 8 0v2M3 7h10v7H3z" />
-                        </svg>
-                      )}
                     </NavLink>
                   ))}
                 </div>
@@ -149,28 +140,9 @@ export default function DashboardLayout() {
               </button>
               <div className="db-top-title">
                 <strong>{user.business}</strong>
-                <span className={`db-status db-status--${approved ? 'ok' : 'wait'}`}>{approved ? 'Approved' : 'Pending approval'}</span>
               </div>
               <Toggle checked={showTest} onChange={setShowTest} label="Show test data" />
             </header>
-
-            {!approved && (
-              <div className="db-banner" role="status">
-                <img src={`${import.meta.env.BASE_URL}media/3d/stopwatch.webp`} alt="" width={40} height={40} />
-                <div>
-                  <strong>Your business is waiting for approval</strong>
-                  <p>
-                    Aerrand checks every business before it can use the API. You can explore the dashboard and read the docs now. API keys and
-                    webhooks unlock once you’re approved. We’ll email {user.email}.
-                  </p>
-                </div>
-                {MOCK_MODE && (
-                  <button type="button" className="db-btn db-btn--ghost db-btn--sm" onClick={() => setPreviewApproved(true)}>
-                    Preview as approved
-                  </button>
-                )}
-              </div>
-            )}
 
             <main className="db-content" id="db-content">
               <Outlet />

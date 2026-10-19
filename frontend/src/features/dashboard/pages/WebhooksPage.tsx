@@ -1,12 +1,9 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { createEndpoint, deleteEndpoint, listDeliveries, listEndpoints, redeliver, sendTestEvent, setEndpointEnabled } from '../dashboardApi';
-import { useDashboard } from '../DashboardLayout';
 import { WEBHOOK_EVENTS, WebhookDelivery, WebhookEndpoint, WebhookEvent } from '../types';
 import { Chip, CopyField, EmptyState, ErrorBox, HttpStatus, Modal, PageHeader, Skeleton, Toggle, clock, timeAgo, useLoad, useToast } from '../ui';
-import Locked from './Locked';
 
 export default function WebhooksPage() {
-  const { approved } = useDashboard();
   const toast = useToast();
   const { data: endpoints, loading, error, reload } = useLoad(listEndpoints);
   const [selected, setSelected] = useState<string | null>(null);
@@ -18,7 +15,6 @@ export default function WebhooksPage() {
     if (endpoints && endpoints.length && !selected) setSelected(endpoints[0].id);
   }, [endpoints, selected]);
 
-  if (!approved) return <Locked feature="Webhooks" />;
 
   const current = endpoints?.find((e) => e.id === selected) ?? null;
 

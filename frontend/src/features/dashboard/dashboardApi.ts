@@ -1,6 +1,6 @@
 // Dashboard data layer.
 //
-// Every function below is MOCKED with in-memory sample data so the UI works today.
+// API keys call the real backend. Everything else is still MOCKED with in-memory sample data.
 // To connect the backend, replace each body with a call to the endpoint named in its comment
 // (TRD FR-UI-08). Keep the function names and return types so the pages do not change.
 
@@ -16,10 +16,7 @@ import type {
   WebhookEndpoint,
   WebhookEvent,
 } from './types';
-
-// Set to false once every function below calls the real backend. It also hides the
-// "Preview as approved" button that only exists for demos.
-export const MOCK_MODE = true;
+import { getToken } from '../auth/authService';
 
 const wait = (ms = 450) => new Promise<void>((r) => setTimeout(r, ms));
 const ago = (mins: number) => new Date(Date.now() - mins * 60_000).toISOString();
@@ -33,42 +30,6 @@ function randomBase62(len: number) {
 }
 
 /* ---------------- Sample data ---------------- */
-
-let keys: ApiKey[] = [
-  {
-    id: 'key_1',
-    name: 'Storefront checkout',
-    prefix: 'aer_test_7Kc2Qm',
-    environment: 'test',
-    scopes: ['quotes:read', 'aerrands:read', 'aerrands:write', 'webhooks:manage'],
-    status: 'active',
-    createdAt: ago(60 * 24 * 6),
-    lastUsedAt: ago(4),
-    expiresAt: null,
-  },
-  {
-    id: 'key_2',
-    name: 'Back office',
-    prefix: 'aer_test_Xv9pT4',
-    environment: 'test',
-    scopes: ['quotes:read', 'aerrands:read', 'aerrands:write', 'aerrands:cancel', 'wallet:read', 'webhooks:manage'],
-    status: 'active',
-    createdAt: ago(60 * 24 * 3),
-    lastUsedAt: ago(60 * 5),
-    expiresAt: null,
-  },
-  {
-    id: 'key_3',
-    name: 'Old prototype',
-    prefix: 'aer_test_RbLw8Z',
-    environment: 'test',
-    scopes: ['quotes:read', 'aerrands:read'],
-    status: 'revoked',
-    createdAt: ago(60 * 24 * 20),
-    lastUsedAt: ago(60 * 24 * 9),
-    expiresAt: null,
-  },
-];
 
 let endpoints: WebhookEndpoint[] = [
   {
@@ -186,64 +147,61 @@ const wallet: Wallet = {
   ],
 };
 
-/* ---------------- API keys ---------------- */
+/* ---------------- API keys (real backend) ---------------- */
 
-// GET /custom-user/api-keys/
-export async function listKeys(): Promise<ApiKey[]> {
-  await wait();
-  return [...keys];
-}
-
-// POST /custom-user/api-keys/   (returns the full key exactly once)
-export async function createKey(input: CreateKeyInput): Promise<CreatedKey> {
-  await wait(700);
-  const name = input.name.trim();
-  if (keys.some((k) => k.name.toLowerCase() === name.toLowerCase() && k.status !== 'revoked')) {
-    throw new Error('You already have a key with this name. Pick a different name.');
+// Calls our Django backend with the signed-in user's login token.
+async function backend(path: string, options: RequestInit = {}) {
+  let response: Response;
+  try {
+    response = await fetch(path, {
+      ...options,
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${getToken() ?? ''}`, ...options.headers },
+    });
+  } catch {
+    throw new Error('Cannot reach the server. Check that the backend is running.');
   }
-  const active = keys.filter((k) => k.environment === input.environment && k.status === 'active').length;
-  if (active >= 10) throw new Error(`You can have up to 10 active ${input.environment} keys. Revoke one first.`);
-
-  const random = randomBase62(40);
-  const secret = `aer_${input.environment}_${random}`;
-  const key: ApiKey = {
-    id: uid('key'),
-    name,
-    prefix: `aer_${input.environment}_${random.slice(0, 6)}`,
-    environment: input.environment,
-    scopes: input.scopes,
-    status: 'active',
-    createdAt: new Date().toISOString(),
-    lastUsedAt: null,
-    expiresAt: input.expiresInDays ? new Date(Date.now() + input.expiresInDays * 86_400_000).toISOString() : null,
-  };
-  keys = [key, ...keys];
-  return { key, secret };
+  if (response.status === 204) return null;
+  const body = await response.json().catch(() => null);
+  if (!response.ok) {
+    // DRF errors look like {"detail": "..."} or {"field": ["..."]}.
+    const first = body && (body.detail ?? Object.values(body).flat()[0]);
+    throw new Error(typeof first === 'string' ? first : 'Something went wrong. Try again.');
+  }
+  return body;
 }
 
-// POST /custom-user/api-keys/<id>/rotate/   (old key keeps working for 24 hours)
+// GET /v1/api-keys/
+export async function listKeys(): Promise<ApiKey[]> {
+  return backend('/v1/api-keys/');
+}
+
+// POST /v1/api-keys/   (returns the full key exactly once)
+export async function createKey(input: CreateKeyInput): Promise<CreatedKey> {
+  return backend('/v1/api-keys/', {
+    method: 'POST',
+    body: JSON.stringify({
+      name: input.name.trim(),
+      environment: input.environment,
+      scopes: input.scopes,
+      expires_in_days: input.expiresInDays,
+    }),
+  });
+}
+
+// POST /v1/api-keys/<id>/rotate/   (old key keeps working for 24 hours)
 export async function rotateKey(id: string): Promise<CreatedKey> {
-  await wait(700);
-  const old = keys.find((k) => k.id === id);
-  if (!old) throw new Error('That key no longer exists.');
-  const random = randomBase62(40);
-  const secret = `aer_${old.environment}_${random}`;
-  const key: ApiKey = { ...old, id: uid('key'), prefix: `aer_${old.environment}_${random.slice(0, 6)}`, createdAt: new Date().toISOString(), lastUsedAt: null };
-  keys = [key, ...keys.map((k) => (k.id === id ? { ...k, status: 'rotating' as const, expiresAt: new Date(Date.now() + 86_400_000).toISOString() } : k))];
-  return { key, secret };
+  return backend(`/v1/api-keys/${id}/rotate/`, { method: 'POST' });
 }
 
-// DELETE /custom-user/api-keys/<id>/   (immediate and permanent)
+// DELETE /v1/api-keys/<id>/   (immediate and permanent)
 export async function revokeKey(id: string): Promise<void> {
-  await wait();
-  keys = keys.map((k) => (k.id === id ? { ...k, status: 'revoked' } : k));
+  await backend(`/v1/api-keys/${id}/`, { method: 'DELETE' });
 }
 
 // Password check before create / rotate / revoke (TRD SEC-06).
-// Replace with a call to your sign-in endpoint or a dedicated /custom-user/confirm-password/.
+// POST /v1/auth/confirm-password/
 export async function confirmPassword(password: string): Promise<void> {
-  await wait(500);
-  if (password.length < 8) throw new Error('That password is not right. Try again.');
+  await backend('/v1/auth/confirm-password/', { method: 'POST', body: JSON.stringify({ password }) });
 }
 
 /* ---------------- Webhooks ---------------- */

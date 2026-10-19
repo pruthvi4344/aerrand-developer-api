@@ -1,8 +1,6 @@
 import { useMemo, useState } from 'react';
 import { listLogs } from '../dashboardApi';
-import { useDashboard } from '../DashboardLayout';
 import { Chip, EmptyState, ErrorBox, HttpStatus, PageHeader, Skeleton, clock, useLoad } from '../ui';
-import Locked from './Locked';
 
 const RESULTS = [
   { id: 'all', label: 'All' },
@@ -11,7 +9,6 @@ const RESULTS = [
 ] as const;
 
 export default function LogsPage() {
-  const { approved } = useDashboard();
   const { data, loading, error, reload } = useLoad(() => listLogs('all'));
   const [result, setResult] = useState<(typeof RESULTS)[number]['id']>('all');
   const [query, setQuery] = useState('');
@@ -26,7 +23,6 @@ export default function LogsPage() {
     });
   }, [data, result, query]);
 
-  if (!approved) return <Locked feature="API logs" />;
 
   return (
     <>

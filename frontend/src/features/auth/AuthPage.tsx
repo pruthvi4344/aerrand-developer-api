@@ -244,20 +244,20 @@ export default function AuthPage({ initialMode = 'signin' }: { initialMode?: Mod
               <div className="pk-done" role="status">
                 <h2>You're registered</h2>
                 <p className="pk-sub">
-                  {registered.business} has a developer account. <span className="pk-chip">Pending approval</span>
+                  {registered.business} has a developer account. You can start right away.
                 </p>
                 <ol className="pk-steps">
                   <li>
-                    <strong>Upload your business documents</strong>
-                    <span>Aerrand checks every business before live bookings.</span>
+                    <strong>Create a test key</strong>
+                    <span>Test keys book pretend deliveries. No drivers, no real money.</span>
                   </li>
                   <li>
-                    <strong>Get approved</strong>
-                    <span>We email {registered.email} when it's done.</span>
+                    <strong>Book a test aerrand</strong>
+                    <span>Follow the quickstart in the docs.</span>
                   </li>
                   <li>
-                    <strong>Create live API keys</strong>
-                    <span>Until then, test keys use fake drivers and no real money.</span>
+                    <strong>Go live</strong>
+                    <span>Create a live key when you're ready for real deliveries.</span>
                   </li>
                 </ol>
                 <button type="button" className="pk-submit" onClick={() => navigate('/dashboard')}>
@@ -274,7 +274,7 @@ export default function AuthPage({ initialMode = 'signin' }: { initialMode?: Mod
                 </h2>
                 <p className="pk-sub">
                   {isRegister
-                    ? 'Register your business to get test keys today. Live keys unlock after approval.'
+                    ? 'Register your business and create API keys straight away.'
                     : 'Sign in to manage API keys, webhooks and deliveries.'}
                 </p>
 
