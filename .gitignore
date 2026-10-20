@@ -22,3 +22,6 @@ Thumbs.db
 
 # Any credentials file (e.g. MongoDB Atlas download)
 *.env
+
+# Django collectstatic output
+staticfiles/
