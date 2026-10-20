@@ -1,6 +1,39 @@
-from rest_framework import permissions
+from rest_framework import exceptions, permissions
+
+from accounts.models import AerrandUser
 
 from .models import ApiKey
+
+
+class BusinessNotApproved(exceptions.APIException):
+    """412, same code the TRD uses for an account that is still under review."""
+
+    status_code = 412
+    default_code = "business_not_approved"
+    default_detail = "Your business is not approved yet. Submit the verification form and wait for approval."
+
+
+def approval_status(user):
+    profile = AerrandUser.objects.filter(user=user).first()
+    return profile.approval_status if profile else "pending"
+
+
+def ensure_approved(user):
+    """Raise 412 unless an Aerrand admin has approved this business."""
+    status = approval_status(user)
+    if status != "approved":
+        raise BusinessNotApproved(
+            {"detail": BusinessNotApproved.default_detail, "code": "business_not_approved", "approval_status": status}
+        )
+
+
+class IsApprovedForWrites(permissions.BasePermission):
+    """Reads are always allowed (so integrators can see /v1/me). Anything that changes data needs approval."""
+
+    def has_permission(self, request, view):
+        if request.method not in permissions.SAFE_METHODS:
+            ensure_approved(request.user)
+        return True
 
 
 class HasApiScope(permissions.BasePermission):
