@@ -16,6 +16,7 @@ requests>=2.32
 # Config / server
 python-dotenv>=1.0
 gunicorn>=23
+whitenoise>=6.7
 
 # Testing / linting
 pytest>=8
