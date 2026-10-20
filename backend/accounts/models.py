@@ -1,3 +1,4 @@
+import hmac
 import uuid
 
 from django.conf import settings
@@ -22,9 +23,10 @@ class AerrandUser(models.Model):
     full_name = models.CharField(max_length=150)
     email = models.EmailField(max_length=150)
     business_name = models.CharField(max_length=150, blank=True)
-    # Every registered user has access straight away. The field stays so an approval
-    # step can be added back later without changing the database.
-    approval_status = models.CharField(max_length=20, choices=APPROVAL_CHOICES, default="approved")
+    # New businesses start as "pending". They become "approved" only when an Aerrand admin
+    # approves their business verification (see BusinessVerification.save). API keys,
+    # webhooks and logs stay locked until then.
+    approval_status = models.CharField(max_length=20, choices=APPROVAL_CHOICES, default="pending")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -96,9 +98,12 @@ class BusinessVerification(models.Model):
 
     def save(self, *args, **kwargs):
         super().save(*args, **kwargs)
-        # Keep the user's access in step with the decision.
-        if self.status in ("approved", "rejected"):
-            AerrandUser.objects.filter(user=self.user).update(approval_status=self.status)
+        # Keep the user's access in step with the decision:
+        #   approved             -> approved (API keys unlock)
+        #   rejected             -> rejected
+        #   pending / more_info  -> pending (also undoes an old "rejected" when the business resubmits)
+        access = self.status if self.status in ("approved", "rejected") else "pending"
+        AerrandUser.objects.filter(user=self.user).update(approval_status=access)
 
 
 class AerrandAdmin(models.Model):
@@ -135,7 +140,7 @@ class AerrandAdmin(models.Model):
         if self.password_is_hashed():
             return check_password(raw_password, self.password)
         # Plain password typed into the database: compare, then hash it on save().
-        return raw_password == self.password
+        return hmac.compare_digest(str(raw_password).encode(), self.password.encode())
 
     def save(self, *args, **kwargs):
         if self.password and not self.password_is_hashed():
