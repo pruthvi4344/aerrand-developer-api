@@ -11,7 +11,7 @@
 # (no CORS needed). Replace the address below with your Render URL.
 [[redirects]]
   from = "/v1/*"
-  to = "https://YOUR-RENDER-APP.onrender.com/v1/:splat"
+  to = "https://aerrand-developer-api.onrender.com/v1/:splat"
   status = 200
   force = true
 
