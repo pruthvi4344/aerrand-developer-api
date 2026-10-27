@@ -75,7 +75,7 @@ TEMPLATES = [
     }
 ]
 
-# MongoDB Atlas via django-mongodb-backend
+# MongoDB Atlas via django-mongodb-back-end
 DATABASES = {
     "default": {
         "ENGINE": "django_mongodb_backend",
@@ -91,12 +91,14 @@ MIGRATION_MODULES = {
     "contenttypes": "mongo_migrations.contenttypes",
 }
 
+
 # Business users log in with Django's normal check (auth_user).
-# Aerrand admins log in to /admin/ with the aerrand_admins collection.
+# Aerrand admins log in to /admin/ with the aerrand_admins collections.
 AUTHENTICATION_BACKENDS = [
     "accounts.admin_backend.BusinessUserBackend",
     "accounts.admin_backend.AerrandAdminBackend",
 ]
+
 
 LANGUAGE_CODE = "en-us"
 TIME_ZONE = "UTC"
