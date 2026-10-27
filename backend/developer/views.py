@@ -12,8 +12,9 @@ from accounts.tokens import TokenAuthentication
 
 from .authentication import ApiKeyAuthentication
 from .keys import generate_key, hash_key
-from .models import ApiKey
+from .models import ApiKey, ApiRequestLog
 from .permissions import HasApiScope
+from .request_log import RequestLogMixin
 from .serializers import MAX_ACTIVE_KEYS_PER_ENVIRONMENT, CreateKeySerializer, key_to_dict
 
 ROTATE_GRACE = timedelta(hours=24)  # old key keeps working this long after a rotate
@@ -114,12 +115,49 @@ class ApiKeyRevokeView(DashboardView):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
+LOG_DAYS = 7  # how long API request logs are kept
+MAX_LOG_ROWS = 500
+
+
+class ApiLogListView(DashboardView):
+    """GET /v1/api-logs/: this business's API requests from the last 7 days, newest first.
+
+    Optional ?environment=test or ?environment=live.
+    """
+
+    def get(self, request):
+        week_ago = timezone.now() - timedelta(days=LOG_DAYS)
+        ApiRequestLog.objects.filter(created_at__lt=week_ago).delete()  # keep only 7 days
+
+        logs = ApiRequestLog.objects.filter(business=request.user, created_at__gte=week_ago)
+        environment = request.query_params.get("environment")
+        if environment in ("test", "live"):
+            logs = logs.filter(environment=environment)
+
+        return Response(
+            [
+                {
+                    "id": log.request_id,
+                    "at": log.created_at,
+                    "method": log.method,
+                    "path": log.path,
+                    "status": log.status_code,
+                    "errorCode": log.error_code or None,
+                    "latencyMs": log.duration_ms,
+                    "keyPrefix": log.key_prefix,
+                    "environment": log.environment,
+                }
+                for log in logs.order_by("-created_at")[:MAX_LOG_ROWS]
+            ]
+        )
+
+
 # ---------------------------------------------------------------------------
 # Public API endpoints: called by the business's software with an API key.
 # ---------------------------------------------------------------------------
 
 
-class PublicApiView(APIView):
+class PublicApiView(RequestLogMixin, APIView):
     """Base for every public endpoint. Set `required_scope` on a view to need a permission."""
 
     authentication_classes = [ApiKeyAuthentication]

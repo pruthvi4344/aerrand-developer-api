@@ -48,3 +48,24 @@ class ApiKey(models.Model):
         if self.status != "revoked" and self.is_expired():
             return "expired"
         return self.status
+
+class ApiRequestLog(models.Model):
+    """One request made with an API key, shown on the dashboard's API logs page.
+
+    Stored in `api_request_logs` and kept for 7 days. Never stores the full key, headers or bodies.
+    """
+
+    business = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="api_request_logs")
+    request_id = models.CharField(max_length=40, unique=True)  # "req_...", also sent back as X-Request-Id
+    key_prefix = models.CharField(max_length=24)  # e.g. "aer_test_7Kc2Qm", never the full key
+    environment = models.CharField(max_length=4)  # "test" or "live"
+    method = models.CharField(max_length=10)
+    path = models.CharField(max_length=255)
+    status_code = models.IntegerField()
+    error_code = models.CharField(max_length=60, blank=True)  # e.g. "insufficient_scope"
+    duration_ms = models.IntegerField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "api_request_logs"
+        ordering = ["-created_at"]

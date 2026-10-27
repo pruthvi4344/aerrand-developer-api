@@ -6,4 +6,5 @@ urlpatterns = [
     path("v1/admin/", include("accounts.admin_urls")),  # API for the Aerrand admin page (/admin)
     path("v1/auth/", include("accounts.urls")),
     path("v1/", include("developer.urls")),
+    path("v1/", include("public_api.urls")),  # public API: quotes, errands, tracking (API key)
 ]

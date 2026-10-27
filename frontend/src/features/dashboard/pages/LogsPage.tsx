@@ -79,6 +79,7 @@ export default function LogsPage() {
                   </td>
                   <td data-label="Result">
                     <HttpStatus code={l.status} />
+                    {l.errorCode && <small className="db-sub">{l.errorCode}</small>}
                   </td>
                   <td data-label="Time taken" className="db-num">
                     {l.latencyMs} ms

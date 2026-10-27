@@ -43,6 +43,7 @@ INSTALLED_APPS = [
     "rest_framework",
     "developer",
     "accounts",
+    "public_api",  # the public /v1 API used with API keys
 ]
 
 MIDDLEWARE = [
@@ -108,3 +109,5 @@ STATIC_ROOT = BASE_DIR / "staticfiles"  # filled by `python manage.py collectsta
 API_KEY_HASH_PEPPER = env("API_KEY_HASH_PEPPER", "")
 WEBHOOK_SECRET_ENCRYPTION_KEY = env("WEBHOOK_SECRET_ENCRYPTION_KEY", "")
 REDIS_URL = env("REDIS_URL", "")
+# Where the customer tracking page lives (used for tracking.public_url).
+AERRAND_BUSINESS_WEB_URL = env("AERRAND_BUSINESS_WEB_URL", "https://business.aerrand.com")
