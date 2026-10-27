@@ -5,7 +5,7 @@ export type Environment = 'live' | 'test';
 export const SCOPES = [
   { id: 'quotes:read', label: 'Get quotes', hint: 'Price a route before booking' },
   { id: 'aerrands:read', label: 'Read aerrands', hint: 'List, view and track deliveries' },
-  { id: 'aerrands:write', label: 'Create aerrands', hint: 'Book new deliveries' },
+  { id: 'aerrands:write', label: 'Create and update aerrands', hint: 'Book new deliveries and change them afterwards' },
   { id: 'aerrands:cancel', label: 'Cancel aerrands', hint: 'Cancel and get a refund to your wallet' },
   { id: 'wallet:read', label: 'Read wallet', hint: 'See balance and transactions' },
   { id: 'webhooks:manage', label: 'Manage webhooks', hint: 'Add, change and test endpoints' },
@@ -104,9 +104,10 @@ export interface Aerrand {
 export interface ApiLog {
   id: string; // request id
   at: string;
-  method: 'GET' | 'POST' | 'DELETE' | 'PATCH';
+  method: 'GET' | 'POST' | 'PUT' | 'DELETE' | 'PATCH';
   path: string;
   status: number;
+  errorCode: string | null; // e.g. "insufficient_scope" when the request failed
   latencyMs: number;
   keyPrefix: string;
   environment: Environment;

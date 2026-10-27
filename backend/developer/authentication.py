@@ -35,6 +35,7 @@ class ApiKeyAuthentication(authentication.BaseAuthentication):
             api_key = ApiKey.objects.select_related("owner").get(key_hash=hash_key(key))
         except ApiKey.DoesNotExist:
             raise exceptions.AuthenticationFailed("Invalid API key.")
+        request.logged_key = api_key  # so this request shows in the business's API logs
 
         if api_key.status == "revoked":
             raise exceptions.AuthenticationFailed("This API key has been revoked.")

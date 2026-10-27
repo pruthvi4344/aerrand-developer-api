@@ -1,0 +1,126 @@
+"""GET /v1/service-areas and POST /v1/quotes (Aerrand API document, sections 1 and 11)."""
+
+import secrets
+from datetime import timedelta
+
+from django.utils import timezone
+from rest_framework.response import Response
+
+from . import pricing
+from .base import PublicView, get_body
+from .errors import validation_failed
+from .models import Quote
+from .service_areas import SERVICE_AREAS, SERVICE_AREAS_UPDATED_AT
+from .shapes import iso
+from .validation import add, coordinates, date_time, number, parcel_counts, parcel_size
+
+QUOTE_MINUTES = 15
+ID_LETTERS = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+
+
+def new_quote_id():
+    return "qt_" + "".join(secrets.choice(ID_LETTERS) for _ in range(16))
+
+
+class ServiceAreasView(PublicView):
+    endpoint = "GET /v1/service-areas"
+
+    def get(self, request):
+        return Response({"serviceAreas": SERVICE_AREAS, "updatedAt": SERVICE_AREAS_UPDATED_AT})
+
+
+class QuotesView(PublicView):
+    endpoint = "POST /v1/quotes"
+
+    def post(self, request):
+        body = get_body(request)
+        if "stops" in body:
+            return self.route_quote(request, body)
+        if "dropoff" in body:
+            return self.parcel_quote(request, body)
+        raise validation_failed({"stops": ["Send stops (a route quote) or dropoff (a parcel quote)."]})
+
+    def point(self, errors, field, value):
+        """A {lat, lng} point. Quotes accept numbers or numeric strings."""
+        if not isinstance(value, dict):
+            add(errors, field, "Send an object with lat and lng.")
+            return None
+        lat, lng = coordinates(errors, field, value, strings_only=False)
+        return None if lat is None else {"lat": lat, "lng": lng}
+
+    def route_quote(self, request, body):
+        errors = {}
+        pickup = self.point(errors, "pickup", body.get("pickup"))
+        stops = []
+        raw_stops = body.get("stops")
+        if not isinstance(raw_stops, list) or not 1 <= len(raw_stops) <= pricing.MAX_STOPS:
+            add(errors, "stops", f"Send 1 to {pricing.MAX_STOPS} stops.")
+            raw_stops = []
+        for i, raw in enumerate(raw_stops):
+            stop = self.point(errors, f"stops[{i}]", raw)
+            counts = parcel_counts(errors, f"stops[{i}].parcels", raw.get("parcels") if isinstance(raw, dict) else None, True)
+            if stop:
+                stop["parcels"] = counts
+                stops.append(stop)
+        if errors:
+            raise validation_failed(errors)
+
+        result = pricing.route_quote(pickup, stops)
+        return self.save(
+            request,
+            kind="route",
+            locations={"pickup": pickup, "stops": [{"lat": s["lat"], "lng": s["lng"]} for s in stops]},
+            result=result,
+            route_price=result["routePrice"],
+            hst=result["hst"],
+            over_van_capacity=result["overVanCapacity"],
+        )
+
+    def parcel_quote(self, request, body):
+        errors = {}
+        pickup = self.point(errors, "pickup", body.get("pickup"))
+        dropoff = self.point(errors, "dropoff", body.get("dropoff"))
+        size = parcel_size(errors, "size", body.get("size"))
+        priority = body.get("priority", False)
+        if not isinstance(priority, bool):
+            add(errors, "priority", "Must be true or false.")
+        declared_value = body.get("declared_value")
+        if declared_value is not None:
+            declared_value = number(declared_value)
+            if declared_value is None or declared_value < 0:
+                add(errors, "declared_value", "Must be a number, 0 or more.")
+        when = date_time(errors, "scheduled_at", body.get("scheduled_at")) or timezone.now()
+        if errors:
+            raise validation_failed(errors)
+
+        result = pricing.parcel_quote(pickup, dropoff, size, priority, declared_value, when)
+        # A booking pays the fees plus tax. The held item value (escrow) isn't part of the delivery price.
+        return self.save(
+            request,
+            kind="parcel",
+            locations={"pickup": pickup, "stops": [dropoff]},
+            result=result,
+            route_price=result["deliveryFee"] + result["guardFee"],
+            hst=result["hst"],
+            over_van_capacity=False,
+        )
+
+    def save(self, request, kind, locations, result, route_price, hst, over_van_capacity):
+        expires_at = timezone.now() + timedelta(minutes=QUOTE_MINUTES)
+        response = {"quote_id": new_quote_id(), "expires_at": iso(expires_at), **result}
+        route_price_cents = pricing.cents(route_price)
+        hst_cents = pricing.cents(hst)
+        Quote.objects.create(
+            quote_id=response["quote_id"],
+            business=request.business,
+            environment=request.environment,
+            kind=kind,
+            locations=locations,
+            response=response,
+            route_price_cents=route_price_cents,
+            hst_cents=hst_cents,
+            charge_total_cents=route_price_cents + hst_cents,
+            over_van_capacity=over_van_capacity,
+            expires_at=expires_at,
+        )
+        return Response(response)

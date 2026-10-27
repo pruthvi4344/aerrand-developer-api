@@ -117,22 +117,7 @@ const aerrands: Aerrand[] = [
   },
 ];
 
-const PATHS = ['/v1/quotes', '/v1/aerrands', '/v1/aerrands/aer_b7b6a4b2', '/v1/me', '/v1/wallet', '/v1/aerrands/aer_c19e27d0/tracking'];
-const logs: ApiLog[] = Array.from({ length: 36 }, (_, i) => {
-  const path = PATHS[i % PATHS.length];
-  const method: ApiLog['method'] = path === '/v1/quotes' || path === '/v1/aerrands' ? 'POST' : 'GET';
-  const status = i === 4 ? 401 : i === 11 ? 422 : i === 17 ? 429 : i === 23 ? 402 : method === 'POST' && path === '/v1/aerrands' ? 201 : 200;
-  return {
-    id: `req_${(91234 - i * 37).toString(36)}${i}`,
-    at: ago(i * 41 + 2),
-    method,
-    path,
-    status,
-    latencyMs: 40 + ((i * 53) % 260),
-    keyPrefix: i % 3 === 0 ? 'aer_test_Xv9pT4' : 'aer_test_7Kc2Qm',
-    environment: 'test',
-  };
-});
+
 
 const wallet: Wallet = {
   balance: 489.38,
@@ -275,10 +260,9 @@ export async function listAerrands(showTest: boolean): Promise<Aerrand[]> {
   return aerrands.filter((a) => showTest || !a.testMode);
 }
 
-// GET /custom-user/api-logs/   (last 7 days)
+// GET /v1/api-logs/   (real: every request made with this business's API keys, last 7 days)
 export async function listLogs(environment: Environment | 'all'): Promise<ApiLog[]> {
-  await wait();
-  return logs.filter((l) => environment === 'all' || l.environment === environment);
+  return backend(environment === 'all' ? '/v1/api-logs/' : `/v1/api-logs/?environment=${environment}`);
 }
 
 // GET wallet for the signed-in business (dashboard wallet endpoint)
