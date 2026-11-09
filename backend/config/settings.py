@@ -107,6 +107,8 @@ STATIC_ROOT = BASE_DIR / "staticfiles"  # filled by `python manage.py collectsta
 
 # Developer API secrets
 API_KEY_HASH_PEPPER = env("API_KEY_HASH_PEPPER", "")
+# Most requests one API key may make per minute. Over it, the API answers 429 rate_limited.
+API_RATE_LIMIT_PER_MINUTE = int(env("API_RATE_LIMIT_PER_MINUTE", "300"))
 WEBHOOK_SECRET_ENCRYPTION_KEY = env("WEBHOOK_SECRET_ENCRYPTION_KEY", "")
 REDIS_URL = env("REDIS_URL", "")
 # Where the customer tracking page lives (used for tracking.public_url).

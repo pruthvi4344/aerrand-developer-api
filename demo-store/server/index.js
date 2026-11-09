@@ -174,22 +174,41 @@ app.post("/store-api/test-connection", (req, res) => {
   callAerrand(res, "GET", "/service-areas");
 });
 
+// The pickup and drop-off the shop sent, checked. Sends an error and returns null if one is missing.
+function readBothAddresses(req, res) {
+  const pickup = readAddress(req.body.pickup);
+  const dropoff = readAddress(req.body.dropoff);
+  if (!pickup) {
+    storeError(res, 400, "no_pickup", "Search for the pickup address and pick one from the list.");
+    return null;
+  }
+  if (!dropoff) {
+    storeError(res, 400, "no_address", "Search for the delivery address and pick one from the list.");
+    return null;
+  }
+  return { pickup, dropoff };
+}
+
 app.post("/store-api/quote", (req, res) => {
-  const address = readAddress(req.body.address);
+  const addresses = readBothAddresses(req, res);
+  if (!addresses) return;
   const parcels = cartToParcels(req.body.cart || {});
-  if (!address) return storeError(res, 400, "no_address", "Search for your address and pick one from the list.");
   if (Object.keys(parcels).length === 0) return storeError(res, 400, "empty_cart", "Your cart is empty.");
 
-  callAerrand(res, "POST", "/quotes", {
-    pickup: { lat: Number(STORE.lat), lng: Number(STORE.lng) },
-    stops: [{ lat: Number(address.lat), lng: Number(address.lng), parcels }],
-  });
+  const body = {
+    pickup: { lat: Number(addresses.pickup.lat), lng: Number(addresses.pickup.lng) },
+    stops: [{ lat: Number(addresses.dropoff.lat), lng: Number(addresses.dropoff.lng), parcels }],
+  };
+  // Optional: the vehicle the customer chose. Without it, Aerrand recommends one.
+  if (req.body.vehicleType) body.vehicle_type = req.body.vehicleType;
+  callAerrand(res, "POST", "/quotes", body);
 });
 
 app.post("/store-api/orders", (req, res) => {
-  const { quoteId, customerName, customerPhone, instructions } = req.body;
-  const address = readAddress(req.body.address);
-  if (!address) return storeError(res, 400, "no_address", "Search for your address and pick one from the list.");
+  const { quoteId, vehicleType, customerName, customerPhone, instructions } = req.body;
+  const addresses = readBothAddresses(req, res);
+  if (!addresses) return;
+  const { pickup, dropoff } = addresses;
   if (!quoteId) return storeError(res, 400, "no_quote", "Get a delivery price first.");
 
   const orderNumber = `RG-${Date.now().toString().slice(-6)}`;
@@ -200,16 +219,17 @@ app.post("/store-api/orders", (req, res) => {
     {
       quote_id: quoteId,
       reference: orderNumber,
+      vehicle_type: vehicleType || undefined, // empty = let Aerrand use the recommended vehicle
       pickup: {
-        label: STORE.label,
-        lat: STORE.lat,
-        lng: STORE.lng,
+        label: pickup.label,
+        lat: pickup.lat,
+        lng: pickup.lng,
         contact: { name: STORE.name, phone_number: STORE.phone, preference: "pickup" },
       },
       dropoff: {
-        label: address.label,
-        lat: address.lat,
-        lng: address.lng,
+        label: dropoff.label,
+        lat: dropoff.lat,
+        lng: dropoff.lng,
         contact: {
           name: customerName,
           phone_number: customerPhone,

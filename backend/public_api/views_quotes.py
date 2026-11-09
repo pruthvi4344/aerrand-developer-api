@@ -2,17 +2,18 @@
 
 import secrets
 from datetime import timedelta
+from decimal import Decimal
 
 from django.utils import timezone
 from rest_framework.response import Response
 
-from . import pricing
+from . import pricing, vehicles
 from .base import PublicView, get_body
 from .errors import validation_failed
 from .models import Quote
 from .service_areas import SERVICE_AREAS, SERVICE_AREAS_UPDATED_AT
 from .shapes import iso
-from .validation import add, coordinates, date_time, number, parcel_counts, parcel_size
+from .validation import add, choice, coordinates, date_time, number, parcel_counts, parcel_size
 
 QUOTE_MINUTES = 15
 ID_LETTERS = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
@@ -62,10 +63,14 @@ class QuotesView(PublicView):
             if stop:
                 stop["parcels"] = counts
                 stops.append(stop)
+        vehicle = choice(errors, "vehicle_type", body.get("vehicle_type"), vehicles.VEHICLE_TYPES)
         if errors:
             raise validation_failed(errors)
 
         result = pricing.route_quote(pickup, stops)
+        # A vehicle is optional. If one is sent, the parcels must fit in it. (It doesn't change the price yet.)
+        if vehicle and not vehicles.fits(vehicle, Decimal(str(result["totalCargoUnits"]))):
+            raise validation_failed({"vehicle_type": [f"These parcels need a {result['recommendedVehicle']} or bigger."]})
         return self.save(
             request,
             kind="route",

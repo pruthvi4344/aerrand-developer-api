@@ -1,6 +1,9 @@
 from datetime import timedelta
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
+from django.test import override_settings
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
@@ -251,3 +254,80 @@ class ApiLogTests(PublicApiTestCase):
         self.use("aer_test_" + "x" * 40)
         self.assertEqual(self.client.get("/v1/service-areas").status_code, 401)
         self.assertEqual(ApiRequestLog.objects.count(), 0)
+
+
+class VehicleTests(PublicApiTestCase):
+    def quote_for(self, parcels, **extra):
+        body = {"pickup": PICKUP, "stops": [{**DROPOFF, "parcels": parcels}], **extra}
+        return self.client.post("/v1/quotes", body, format="json")
+
+    def test_recommended_vehicle_is_the_smallest_that_fits(self):
+        # small = 0.5 units, medium = 1, large = 2 (vehicles.py)
+        self.assertEqual(self.quote_for({"small": 2}).data["recommendedVehicle"], "scooter")  # 1 unit
+        self.assertEqual(self.quote_for({"medium": 6}).data["recommendedVehicle"], "car")  # 6 units
+        quote = self.quote_for({"large": 5}).data  # 10 units
+        self.assertEqual(quote["recommendedVehicle"], "van")
+        fits = {option["vehicle"]: option["fits"] for option in quote["vehicleOptions"]}
+        self.assertEqual(fits, {"scooter": False, "car": False, "van": True, "truck": True})
+
+    def test_too_small_vehicle_is_rejected(self):
+        quote_id = self.quote_for({"large": 5}).data["quote_id"]
+        response = self.client.post("/v1/errands", booking(quote_id, vehicle_type="scooter"), format="json")
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.data["error"]["code"], "validation_failed")
+        self.assertEqual(response.data["error"]["details"]["vehicle_type"], ["These parcels need a van or bigger."])
+        self.assertEqual(Errand.objects.count(), 0)
+
+        too_small_quote = self.quote_for({"large": 5}, vehicle_type="car")
+        self.assertEqual(too_small_quote.status_code, 400)
+
+    def test_bigger_vehicle_than_needed_is_allowed(self):
+        quote_id = self.quote_for({"small": 2}).data["quote_id"]
+        response = self.client.post("/v1/errands", booking(quote_id, vehicle_type="truck"), format="json")
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.data["vehicle_type"], "truck")
+
+    def test_booking_without_a_vehicle_uses_the_recommended_one(self):
+        quote = self.quote_for({"medium": 6}).data
+        response = self.client.post("/v1/errands", booking(quote["quote_id"]), format="json")
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.data["vehicle_type"], "car")
+        self.assertEqual(Errand.objects.get(errand_id=response.data["errand_id"]).vehicle_type, quote["recommendedVehicle"])
+
+    def test_load_bigger_than_every_vehicle_cannot_be_booked(self):
+        quote_id = self.quote_for({"large": 21}).data["quote_id"]  # 42 units, the truck carries 40
+        response = self.client.post("/v1/errands", booking(quote_id), format="json")
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.data["error"]["code"], "route_over_capacity")
+
+
+@override_settings(API_RATE_LIMIT_PER_MINUTE=3)
+class RateLimitTests(PublicApiTestCase):
+    def setUp(self):
+        super().setUp()
+        cache.clear()
+
+    # Freeze the clock 40 seconds into a minute, so all requests land in the same minute.
+    @patch("developer.rate_limit.time.time", return_value=1_800_000_040.0)
+    def test_too_many_requests_returns_429(self, _clock):
+        for _ in range(3):
+            self.assertEqual(self.client.get("/v1/service-areas").status_code, 200)
+        response = self.client.get("/v1/service-areas")
+        self.assertEqual(response.status_code, 429)
+        self.assertEqual(response.data["error"]["code"], "rate_limited")
+        self.assertEqual(response.data["error"]["message"], "Too many requests. Try again in 20 seconds.")
+        self.assertEqual(response["Retry-After"], "20")
+
+    @patch("developer.rate_limit.time.time", return_value=1_800_000_040.0)
+    def test_each_key_has_its_own_limit(self, _clock):
+        for _ in range(4):
+            self.client.get("/v1/service-areas")
+        self.use(make_key(self.business, name="Second key"))
+        self.assertEqual(self.client.get("/v1/service-areas").status_code, 200)
+
+    def test_next_minute_starts_a_new_count(self):
+        with patch("developer.rate_limit.time.time", return_value=1_800_000_040.0):
+            for _ in range(4):
+                self.client.get("/v1/service-areas")
+        with patch("developer.rate_limit.time.time", return_value=1_800_000_061.0):
+            self.assertEqual(self.client.get("/v1/service-areas").status_code, 200)

@@ -34,7 +34,7 @@ class PublicView(RequestLogMixin, APIView):
     def handle_exception(self, exc):
         # Turn every error into the shape from the Aerrand API document.
         if isinstance(exc, ApiError):
-            return error_response(exc.status, exc.code, exc.message, exc.details)
+            return error_response(exc.status, exc.code, exc.message, exc.details, exc.headers)
         if isinstance(exc, (exceptions.ParseError, exceptions.UnsupportedMediaType)):
             return error_response(400, "validation_failed", "Send the request body as JSON.")
         if isinstance(exc, exceptions.MethodNotAllowed):

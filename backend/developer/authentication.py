@@ -12,6 +12,7 @@ from rest_framework import authentication, exceptions
 
 from .keys import hash_key
 from .models import ApiKey
+from .rate_limit import seconds_until_allowed
 
 
 def read_key_from_request(request):
@@ -43,6 +44,10 @@ class ApiKeyAuthentication(authentication.BaseAuthentication):
             raise exceptions.AuthenticationFailed("This API key has expired.")
         if not api_key.owner.is_active:
             raise exceptions.AuthenticationFailed("Invalid API key.")
+
+        wait = seconds_until_allowed(api_key)
+        if wait is not None:
+            raise exceptions.Throttled(wait, f"Too many requests. Try again in {wait} seconds.")
 
         # Remember when the key was last used (at most once a minute, to avoid a write per request).
         now = timezone.now()

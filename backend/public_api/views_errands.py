@@ -2,6 +2,7 @@
 
 import secrets
 import uuid
+from decimal import Decimal
 
 from django.utils import timezone
 from rest_framework.response import Response
@@ -13,6 +14,7 @@ from .models import Errand, Quote
 from .pricing import MAX_STOPS, haversine_km
 from .service_areas import find_area, nearest_area
 from .shapes import full_errand, route, single_errand
+from .vehicles import CARGO_UNITS, fits, recommended_vehicle, too_big_for_every_vehicle
 from .validation import (
     DROPOFF_PREFERENCES,
     PAYMENT_METHODS,
@@ -162,6 +164,25 @@ def check_matches_quote(quote, data):
             raise validation_failed({"quote_id": [f"The {name} address doesn't match the quote. Get a new quote."]})
 
 
+def booked_cargo_units(quote, data):
+    """How much space the booked parcels take (see vehicles.py), worked out from the quote."""
+    if quote.kind == "route":
+        return Decimal(str(quote.response["totalCargoUnits"]))
+    # A parcel quote prices one parcel size; the booking may say how many there are.
+    quantity = (data["parcel"] or {}).get("quantity") or 1
+    return CARGO_UNITS[quote.response["size_category"]] * quantity
+
+
+def choose_vehicle(requested, units):
+    """The vehicle the business asked for, if the parcels fit. With none asked for, the recommended one."""
+    smallest = recommended_vehicle(units)
+    if not requested:
+        return smallest
+    if not fits(requested, units):
+        raise validation_failed({"vehicle_type": [f"These parcels need a {smallest} or bigger."]})
+    return requested
+
+
 def check_service_area(data):
     """Every address must be inside a city Aerrand serves. Otherwise 412 service_area_unavailable."""
     def inside(place):
@@ -201,8 +222,10 @@ class CreateErrandView(PublicView):
         if len(data["stops"]) > 1 and quote.kind != "route":
             raise validation_failed({"quote_id": ["A route with several drop-offs needs a route quote (stops)."]})
         check_matches_quote(quote, data)
-        if quote.over_van_capacity:
-            raise ApiError(400, "route_over_capacity", "This route is more than one cargo van can carry. Split it into two bookings.")
+        units = booked_cargo_units(quote, data)
+        if too_big_for_every_vehicle(units):
+            raise ApiError(400, "route_over_capacity", "This load is more than our biggest vehicle can carry. Split it into two bookings.")
+        data["vehicle_type"] = choose_vehicle(data["vehicle_type"], units)
         check_service_area(data)
 
         # Mark the quote used. The filter makes sure two requests can't both use it.

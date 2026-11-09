@@ -3,6 +3,7 @@
 Order (stop at the first failure):
   1. read the key            -> 401 invalid_api_key
   2. find the key            -> 401 invalid_api_key (unknown, revoked or expired)
+     ...and count it          -> 429 rate_limited (over settings.API_RATE_LIMIT_PER_MINUTE)
   3. business approved?      -> 412 business_not_approved
   4. key has the permission? -> 403 insufficient_scope
   5. record the use, and attach request.api_key and request.business
@@ -17,6 +18,7 @@ from django.utils import timezone
 from developer.keys import hash_key
 from developer.models import ApiKey
 from developer.permissions import approval_status
+from developer.rate_limit import seconds_until_allowed
 
 from .errors import ApiError
 from .scopes import ENDPOINT_SCOPES, SCOPE_LABELS
@@ -51,6 +53,17 @@ def check_api_key(request, endpoint):
     request.logged_key = api_key  # so this request shows in the business's API logs, even if it fails below
     if api_key.status == "revoked" or api_key.is_expired() or not api_key.owner.is_active:
         raise invalid_key()
+
+    # Each key may make a limited number of requests per minute.
+    wait = seconds_until_allowed(api_key)
+    if wait is not None:
+        raise ApiError(
+            429,
+            "rate_limited",
+            f"Too many requests. Try again in {wait} seconds.",
+            {"retry_after_seconds": wait},
+            headers={"Retry-After": str(wait)},
+        )
 
     # 3. The business must be approved by an Aerrand admin.
     if approval_status(api_key.owner) != "approved":

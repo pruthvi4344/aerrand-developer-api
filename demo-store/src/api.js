@@ -22,7 +22,7 @@ export async function storeApi(path, { method = "GET", body } = {}) {
   }
   const data = await response.json().catch(() => null);
   if (!response.ok) {
-    if (!data?.error) throw new StoreError("store_server_down", "The store server isn't responding. Is `npm run dev` running?");
+    if (!data?.error) throw new StoreError("store_server_down", "The store server didn't answer. It may be restarting: try again in a moment. If it keeps happening, check that `npm run dev` is running.");
     throw new StoreError(data.error.code, data.error.message, data.error.details);
   }
   return data;
