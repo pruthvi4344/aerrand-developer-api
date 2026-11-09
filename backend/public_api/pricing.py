@@ -7,6 +7,8 @@ import math
 from decimal import ROUND_HALF_UP, Decimal
 from zoneinfo import ZoneInfo
 
+from . import vehicles
+
 # ---------------------------------------------------------------------------
 # PLACEHOLDER - confirm real numbers with Aerrand.
 # The route numbers reproduce the example in the Aerrand API document (2 stops, 9.84 km -> $24.92).
@@ -23,12 +25,6 @@ PARCELS_INCLUDED_PER_STOP = 4
 HANDLING_FEE_PER_EXTRA_PARCEL = Decimal("1.00")
 VAN_VOLUME_SURCHARGE = Decimal("10.00")
 MAX_STOPS = 5
-
-# Space each parcel size takes, and how much each vehicle carries (in the same "cargo units").
-CARGO_UNITS = {"small": Decimal("0.5"), "medium": Decimal("1.0"), "large": Decimal("2.0"), "xl": Decimal("4.0")}
-VEHICLE_CAPACITY = [("scooter", Decimal("2")), ("motorcycle", Decimal("4")), ("car", Decimal("8")), ("van", Decimal("20"))]
-CAR_CAPACITY = Decimal("8")
-VAN_CAPACITY = Decimal("20")
 
 # Parcel quote (one pickup -> one drop-off)
 PARCEL_BASE = Decimal("6.00")
@@ -81,27 +77,21 @@ def route_quote(pickup, stops):
     total_parcels = 0
     size_add_on = Decimal("0")
     handling = Decimal("0")
-    cargo_units = Decimal("0")
     for stop in stops:
         stop_parcels = 0
         for size, count in stop["parcels"].items():
             stop_parcels += count
             size_add_on += SIZE_ADD_ON[size] * count
-            cargo_units += CARGO_UNITS[size] * count
         total_parcels += stop_parcels
         handling += max(0, stop_parcels - PARCELS_INCLUDED_PER_STOP) * HANDLING_FEE_PER_EXTRA_PARCEL
 
     drop_base = FIRST_STOP_BASE + EXTRA_STOP_BASE * (len(stops) - 1)
     distance_charge = max(Decimal("0"), route_km - FREE_KM) * PRICE_PER_KM
-    requires_cargo_vehicle = cargo_units > CAR_CAPACITY
+    # How much space the parcels need, and the smallest vehicle they fit in (see vehicles.py).
+    units = sum((vehicles.cargo_units(stop["parcels"]) for stop in stops), Decimal("0"))
+    recommended = vehicles.recommended_vehicle(units) or vehicles.OFFERED_VEHICLES[-1]
+    requires_cargo_vehicle = not vehicles.fits("car", units)
     volume_surcharge = VAN_VOLUME_SURCHARGE if requires_cargo_vehicle else Decimal("0")
-
-    # The smallest vehicle the load fits in.
-    recommended = "van"
-    for vehicle, capacity in VEHICLE_CAPACITY:
-        if cargo_units <= capacity:
-            recommended = vehicle
-            break
 
     route_price = money(drop_base) + money(distance_charge) + money(size_add_on) + money(handling) + money(volume_surcharge)
     hst = money(route_price * HST_RATE)
@@ -124,8 +114,9 @@ def route_quote(pickup, stops):
         "amount_cents": cents(charge_total),
         "recommendedVehicle": recommended,
         "requiresCargoVehicle": requires_cargo_vehicle,
-        "totalCargoUnits": float(cargo_units),
-        "overVanCapacity": cargo_units > VAN_CAPACITY,
+        "totalCargoUnits": float(units),
+        "overVanCapacity": not vehicles.fits("van", units),
+        "vehicleOptions": vehicles.vehicle_options(units),
     }
 
 

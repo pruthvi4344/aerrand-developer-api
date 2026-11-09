@@ -9,8 +9,8 @@ from decimal import Decimal, InvalidOperation
 from django.utils.dateparse import parse_datetime
 
 from .pricing import PARCEL_SIZES, size_from_weight
+from .vehicles import VEHICLE_TYPES
 
-VEHICLE_TYPES = ["scooter", "motorcycle", "car", "van", "truck"]
 DROPOFF_PREFERENCES = ["leave_at_door", "meet_at_door", "meet_at_curb"]
 PICKUP_PREFERENCES = ["pickup"]
 PAYMENT_METHODS = ["invoice", "checkout_link"]

@@ -4,10 +4,11 @@ import ErrorBox from "./ErrorBox.jsx";
 
 const WAIT_MS = 400; // search once the customer stops typing for this long
 
-// A search box for the delivery address. Calls onPick({ label, lat, lng }) when the customer
-// picks a suggestion, or onPick(null) when they start typing again.
-export default function AddressSearch({ picked, onPick }) {
-  const [query, setQuery] = useState("");
+// An address search box (used for both pickup and drop-off). Calls onPick({ label, lat, lng })
+// when the customer picks a suggestion, or onPick(null) when they start typing again.
+// `id` must be different for each box on the page.
+export default function AddressSearch({ id, label, placeholder, picked, onPick }) {
+  const [query, setQuery] = useState(picked ? picked.label : "");
   const [suggestions, setSuggestions] = useState([]);
   const [searching, setSearching] = useState(false);
   const [noResults, setNoResults] = useState(false); // the last search found nothing
@@ -84,17 +85,17 @@ export default function AddressSearch({ picked, onPick }) {
 
   return (
     <div className="address-search">
-      <label htmlFor="address">Deliver to</label>
+      <label htmlFor={id}>{label}</label>
       <div className="address-row">
         <input
-          id="address"
+          id={id}
           type="search"
           autoComplete="off"
-          placeholder="Start typing your address, e.g. 401 Sunset Ave Windsor"
+          placeholder={placeholder}
           value={query}
           onChange={(e) => type(e.target.value)}
           aria-autocomplete="list"
-          aria-controls="address-suggestions"
+          aria-controls={`${id}-suggestions`}
         />
         <button type="button" className="btn" onClick={useMyLocation} disabled={locating}>
           {locating ? "Locating…" : "📍 Use my current location"}
@@ -103,7 +104,7 @@ export default function AddressSearch({ picked, onPick }) {
 
       {searching && <p className="muted small">Searching…</p>}
       {suggestions.length > 0 && (
-        <ul id="address-suggestions" className="suggestions" role="listbox">
+        <ul id={`${id}-suggestions`} className="suggestions" role="listbox">
           {suggestions.map((address) => (
             <li key={address.label}>
               <button type="button" role="option" aria-selected="false" onClick={() => choose(address)}>

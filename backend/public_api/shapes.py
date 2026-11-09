@@ -61,6 +61,7 @@ def single_errand(request, errand):
         "delivery_id": str(errand.pk),
         "status": errand.status,
         "reference": errand.reference or None,
+        "vehicle_type": errand.vehicle_type or None,
         "created_at": iso(errand.created_at),
         "scheduled_at": iso(errand.scheduled_at),
         "delivery_code": errand.delivery_code,
@@ -96,6 +97,7 @@ def route(errands):
         "batch_id": str(first.batch_id),
         "status": first.status,
         "stop_count": len(errands),
+        "vehicle_type": first.vehicle_type or None,
         "created_at": iso(first.created_at),
         "pricing": pricing(first),
         "payment": {

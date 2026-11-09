@@ -1,11 +1,18 @@
 import { useEffect, useState } from "react";
-import { PRODUCTS } from "../../shared/catalog.js";
+import { PRODUCTS, STORE } from "../../shared/catalog.js";
 import AddressSearch from "../AddressSearch.jsx";
 import { money, storeApi } from "../api.js";
 import ErrorBox from "../ErrorBox.jsx";
 
+const VEHICLE_NAMES = { scooter: "🛵 Scooter", motorcycle: "🏍️ Motorcycle", car: "🚗 Car", van: "🚐 Van", truck: "🚚 Truck" };
+
 export default function Checkout({ cart, onQuantity, onPlaced, onSettings }) {
-  const [address, setAddress] = useState(null); // { label, lat, lng } picked from the search
+  // Addresses are { label, lat, lng }. The pickup starts as the store's own address.
+  const [pickup, setPickup] = useState({ label: STORE.label, lat: STORE.lat, lng: STORE.lng });
+  const [dropoff, setDropoff] = useState(null);
+  // The vehicle the customer picked, and for which route. Changing an address or the cart
+  // makes it "no choice" again, so the recommended vehicle is used.
+  const [choice, setChoice] = useState({ route: "", vehicle: null });
   const [customerName, setCustomerName] = useState("Jordan Alvarez");
   const [customerPhone, setCustomerPhone] = useState("+15195550188");
   const [instructions, setInstructions] = useState("");
@@ -16,23 +23,36 @@ export default function Checkout({ cart, onQuantity, onPlaced, onSettings }) {
 
   const lines = PRODUCTS.filter((p) => cart[p.id]).map((p) => ({ ...p, quantity: cart[p.id] }));
   const itemsTotal = lines.reduce((sum, line) => sum + line.price * line.quantity, 0);
-  const cartKey = JSON.stringify(cart);
+  const route = JSON.stringify([pickup, dropoff, cart]);
+  const chosenVehicle = choice.route === route ? choice.vehicle : null;
+  // What's selected on screen: the customer's choice, or else what Aerrand recommends.
+  const vehicle = chosenVehicle || quote?.recommendedVehicle || null;
 
-  // Ask Aerrand for a delivery price whenever the address or the cart changes.
+  function quoteBody() {
+    return { pickup, dropoff, cart, vehicleType: chosenVehicle };
+  }
+
+  // Ask Aerrand for a delivery price whenever an address, the cart or the chosen vehicle changes.
   useEffect(() => {
-    setQuote(null);
-    if (!address || lines.length === 0) return;
+    if (!pickup || !dropoff || lines.length === 0) {
+      setQuote(null);
+      return;
+    }
     let current = true;
     setQuoting(true);
     setError(null);
-    storeApi("/quote", { method: "POST", body: { address, cart } })
+    storeApi("/quote", { method: "POST", body: quoteBody() })
       .then((result) => current && setQuote(result))
-      .catch((err) => current && setError(err))
+      .catch((err) => {
+        if (!current) return;
+        setQuote(null);
+        setError(err);
+      })
       .finally(() => current && setQuoting(false));
     return () => {
       current = false; // a newer request replaced this one
     };
-  }, [address, cartKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [route, chosenVehicle]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function placeOrder(event) {
     event.preventDefault();
@@ -42,7 +62,9 @@ export default function Checkout({ cart, onQuantity, onPlaced, onSettings }) {
       const booked = await storeApi("/orders", {
         method: "POST",
         body: {
-          address,
+          pickup,
+          dropoff,
+          vehicleType: vehicle,
           quoteId: quote.quote_id,
           customerName,
           customerPhone,
@@ -50,7 +72,7 @@ export default function Checkout({ cart, onQuantity, onPlaced, onSettings }) {
           idempotencyKey: crypto.randomUUID(),
         },
       });
-      onPlaced({ ...booked, itemsTotal, address });
+      onPlaced({ ...booked, itemsTotal, address: dropoff });
     } catch (err) {
       setError(err);
       setPlacing(false);
@@ -61,7 +83,7 @@ export default function Checkout({ cart, onQuantity, onPlaced, onSettings }) {
     setError(null);
     setQuoting(true);
     try {
-      setQuote(await storeApi("/quote", { method: "POST", body: { address, cart } }));
+      setQuote(await storeApi("/quote", { method: "POST", body: quoteBody() }));
     } catch (err) {
       setError(err);
     } finally {
@@ -111,7 +133,48 @@ export default function Checkout({ cart, onQuantity, onPlaced, onSettings }) {
 
         <form className="card form" onSubmit={placeOrder}>
           <h2>Delivery</h2>
-          <AddressSearch picked={address} onPick={setAddress} />
+          <AddressSearch
+            id="pickup"
+            label="Pick up from"
+            placeholder="Where the driver collects the order"
+            picked={pickup}
+            onPick={setPickup}
+          />
+          <AddressSearch
+            id="dropoff"
+            label="Deliver to"
+            placeholder="Start typing your address, e.g. 401 Sunset Ave Windsor"
+            picked={dropoff}
+            onPick={setDropoff}
+          />
+
+          {quote?.vehicleOptions && (
+            <fieldset className="vehicles">
+              <legend>Vehicle</legend>
+              <div className="vehicle-list">
+                {quote.vehicleOptions.map((option) => (
+                  <label key={option.vehicle} className={`vehicle${option.fits ? "" : " is-off"}${vehicle === option.vehicle ? " is-on" : ""}`}>
+                    <input
+                      type="radio"
+                      name="vehicle"
+                      value={option.vehicle}
+                      checked={vehicle === option.vehicle}
+                      disabled={!option.fits || quoting}
+                      onChange={() => setChoice({ route, vehicle: option.vehicle })}
+                    />
+                    <strong>{VEHICLE_NAMES[option.vehicle] || option.vehicle}</strong>
+                    <small>
+                      {!option.fits
+                        ? "Too small for this order"
+                        : option.vehicle === quote.recommendedVehicle
+                          ? "Suggested"
+                          : "Fits"}
+                    </small>
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+          )}
           <div className="row">
             <label>
               <span>Name</span>
@@ -133,13 +196,14 @@ export default function Checkout({ cart, onQuantity, onPlaced, onSettings }) {
               Open delivery settings
             </button>
           )}
-          {error?.code === "quote_expired" && (
-            <button type="button" className="btn" onClick={newPrice}>
-              Get a new price
+          {/* Pricing failed (or the price expired): let the customer ask again without changing anything. */}
+          {error && dropoff && (!quote || error.code === "quote_expired") && error.code !== "not_configured" && (
+            <button type="button" className="btn" onClick={newPrice} disabled={quoting}>
+              {quoting ? "Trying again…" : "Get the delivery price again"}
             </button>
           )}
 
-          <button type="submit" className="btn primary big" disabled={!quote || placing}>
+          <button type="submit" className="btn primary big" disabled={!quote || quoting || placing}>
             {placing ? "Booking delivery…" : "Place order"}
           </button>
         </form>
@@ -163,7 +227,7 @@ export default function Checkout({ cart, onQuantity, onPlaced, onSettings }) {
         </dl>
         {quote && (
           <p className="muted small">
-            {quote.routeKm} km, {quote.recommendedVehicle}. Price held until{" "}
+            {quote.routeKm} km by {vehicle}. Price held until{" "}
             {new Date(quote.expires_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.
             <br />
             Quote <code>{quote.quote_id}</code>
