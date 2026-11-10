@@ -5,7 +5,7 @@
 // Accounts live in MongoDB (auth_user + aerrand_users). The browser keeps only the
 // signed login token so a refresh doesn't log you out; never user details or passwords.
 
-export type ApprovalStatus = 'approved' | 'pending' | 'rejected';
+export type ApprovalStatus = 'approved' | 'pending' | 'rejected' | 'suspended';
 
 export interface AuthUser {
   name: string;

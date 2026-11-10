@@ -3,6 +3,7 @@ import { art } from '../../pages/landing/media';
 import { Link, NavLink, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { AuthUser, currentSession, signOut } from '../auth/authService';
 import { VerificationRequest, VerificationStatus, getMyVerification, onVerificationsChanged } from '../verification/verificationApi';
+import NotificationBell from './NotificationBell';
 import { Icon, Toggle, ToastProvider } from './ui';
 import './dashboard.css';
 
@@ -148,7 +149,10 @@ export default function DashboardLayout() {
   if (!user) return <Navigate to="/login" replace />;
 
   const verificationStatus: VerificationStatus = user.approvalStatus === 'approved' ? 'approved' : (verification?.status ?? 'not_submitted');
-  const approved = verificationStatus === 'approved';
+  // An Aerrand admin can suspend an approved business: its API keys stop working until it's unsuspended.
+  const suspended = user.approvalStatus === 'suspended';
+  const approved = verificationStatus === 'approved' && !suspended;
+  const pill = suspended ? { tone: 'bad', label: 'Suspended' } : STATUS_PILL[verificationStatus];
   const initials = user.name
     .split(' ')
     .map((p) => p[0])
@@ -215,12 +219,21 @@ export default function DashboardLayout() {
               </button>
               <div className="db-top-title">
                 <strong>{user.business}</strong>
-                <span className={`db-status db-status--${STATUS_PILL[verificationStatus].tone}`}>{STATUS_PILL[verificationStatus].label}</span>
+                <span className={`db-status db-status--${pill.tone}`}>{pill.label}</span>
               </div>
+              <NotificationBell showTest={showTest} />
               <Toggle checked={showTest} onChange={setShowTest} label="Show test data" />
             </header>
 
-            {!approved && !pathname.startsWith('/dashboard/verification') && <VerificationBanner status={verificationStatus} message={verification?.messageToBusiness ?? null} />}
+            {suspended && (
+              <div className="db-banner db-banner--rejected" role="status">
+                <div>
+                  <strong>Your API access is suspended</strong>
+                  <p>Aerrand has switched off your API keys, so requests get 412 business_not_approved. Contact Aerrand to turn them back on.</p>
+                </div>
+              </div>
+            )}
+            {!approved && !suspended && !pathname.startsWith('/dashboard/verification') && <VerificationBanner status={verificationStatus} message={verification?.messageToBusiness ?? null} />}
 
             <main className="db-content" id="db-content">
               <Outlet />

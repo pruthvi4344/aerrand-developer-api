@@ -11,6 +11,7 @@ const NAV = [
   { to: '/admin/overview', label: 'Overview', icon: 'overview' },
   { to: '/admin/verification', label: 'Business verification', icon: 'verify', badge: true },
   { to: '/admin/businesses', label: 'Businesses', icon: 'aerrands' },
+  { to: '/admin/payments', label: 'Payments', icon: 'wallet' },
   { to: '/admin/api-usage', label: 'API usage', icon: 'logs' },
   { to: '/admin/settings', label: 'Settings', icon: 'settings' },
 ];
@@ -58,7 +59,7 @@ export default function AdminLayout() {
     <ToastProvider>
       <div className={`db adm${menuOpen ? ' is-menu' : ''}`}>
         <aside className="db-side adm-side" aria-label="Admin">
-          <Link to="/admin/verification" className="db-logo">
+          <Link to="/admin/overview" className="db-logo">
             <svg viewBox="0 0 32 32" aria-hidden="true">
               <path d="M6 22c4-10 9-15 15-16-3 4-4 8-2 12 2 5 6 6 8 5-3 4-9 5-13 2-3-2-5-3-8-3z" />
               <circle cx="22" cy="10" r="3" />

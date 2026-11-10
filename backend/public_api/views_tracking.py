@@ -2,6 +2,7 @@
 
 import uuid
 
+from django.http import HttpResponse
 from rest_framework.response import Response
 
 from .base import PublicView, errand_not_found, get_own_errand
@@ -36,3 +37,17 @@ class PublicTrackingView(PublicView):
         if errand is None:
             raise errand_not_found()
         return Response({"success": True, "data": public(errand)})
+
+
+# The placeholder "photo" a simulated driver leaves as proof of delivery.
+TEST_PROOF_SVG = """<svg xmlns="http://www.w3.org/2000/svg" width="640" height="420" viewBox="0 0 640 420">
+<rect width="640" height="420" fill="#efeaff"/>
+<rect x="250" y="150" width="140" height="110" rx="10" fill="#c9a36b" stroke="#8a6a3a" stroke-width="4"/>
+<path d="M250 190h140M320 150v110" stroke="#8a6a3a" stroke-width="4"/>
+<text x="320" y="320" font-family="system-ui, sans-serif" font-size="26" font-weight="700" fill="#4b2bd6" text-anchor="middle">Proof of delivery</text>
+<text x="320" y="355" font-family="system-ui, sans-serif" font-size="18" fill="#625c86" text-anchor="middle">Test photo from a simulated driver</text>
+</svg>"""
+
+
+def test_proof_photo(request):
+    return HttpResponse(TEST_PROOF_SVG, content_type="image/svg+xml")

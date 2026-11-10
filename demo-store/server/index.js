@@ -13,7 +13,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import express from "express";
-import { STORE, cartToParcels } from "../shared/catalog.js";
+import { STORE, cartToParcel, cartToParcels } from "../shared/catalog.js";
 
 const PORT = 4000;
 const SETTINGS_FILE = new URL("./settings.local.json", import.meta.url); // in .gitignore
@@ -220,6 +220,7 @@ app.post("/store-api/orders", (req, res) => {
       quote_id: quoteId,
       reference: orderNumber,
       vehicle_type: vehicleType || undefined, // empty = let Aerrand use the recommended vehicle
+      parcel: cartToParcel(req.body.cart || {}), // what the customer bought, shown in the Aerrand dashboard
       pickup: {
         label: pickup.label,
         lat: pickup.lat,

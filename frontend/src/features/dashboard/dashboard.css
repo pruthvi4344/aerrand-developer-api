@@ -418,3 +418,25 @@ body:has(.db) { margin: 0; background: #f8f6ff; }
   .vf-status img { width: 56px; height: 56px; }
   .vf-section { padding: 18px; }
 }
+
+/* Proof of delivery photo in the delivery detail panel */
+.db-proof { display: block; width: 100%; max-width: 420px; border-radius: 12px; border: 1px solid var(--line); }
+
+/* Notification bell */
+.db-bell { position: relative; }
+.db-bell .db-icon-btn { position: relative; }
+.db-bell-count { position: absolute; top: 2px; right: 0; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 99px; background: #e5484d; color: #fff; font-size: 0.68rem; font-weight: 800; line-height: 17px; text-align: center; }
+.db-bell-panel { position: absolute; right: 0; top: calc(100% + 8px); width: min(340px, calc(100vw - 32px)); max-height: 420px; overflow-y: auto; background: #fff; border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 18px 40px -16px rgba(29, 22, 64, 0.35); padding: 10px; z-index: 40; }
+.db-bell-head { display: block; padding: 4px 8px 8px; }
+.db-bell-empty { padding: 4px 8px 8px; font-size: 0.88rem; }
+.db-bell-panel ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.db-bell-panel button { display: grid; gap: 2px; width: 100%; text-align: left; border: 0; background: none; padding: 9px 10px; border-radius: 10px; cursor: pointer; font: inherit; color: var(--ink); }
+.db-bell-panel button:hover { background: var(--lav-50); }
+.db-bell-panel span { font-size: 0.86rem; }
+.db-bell-panel small { font-size: 0.76rem; }
+.db-bell-panel li.is-new button { background: var(--lav-50); }
+.db-bell-panel li.is-new strong::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: var(--purple); vertical-align: middle; }
+
+/* API logs: key and day filters */
+.db-filter select, .db-filter input { height: 42px; }
+.db-filter select { min-width: 180px; }

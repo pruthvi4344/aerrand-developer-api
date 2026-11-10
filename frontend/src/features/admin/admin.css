@@ -213,3 +213,8 @@
   .adm-login-intro { padding: 22px 24px; }
   .adm-login-intro img, .adm-login-intro p { display: none; }
 }
+
+/* Admin overview tiles */
+.adm-stats-row { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
+.db-stat.is-alert { border-color: #f4c3cf; background: #fff7f9; }
+.db-stat.is-alert strong { color: var(--bad); }

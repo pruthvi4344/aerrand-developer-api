@@ -7,13 +7,16 @@ from decimal import Decimal
 from django.utils import timezone
 from rest_framework.response import Response
 
+from . import lifecycle
 from .base import PublicView, get_body, get_own_errand, save_response, saved_response
 from .errors import ApiError, validation_failed
 from .events import emit_event
+from .notifications import notify
 from .models import Errand, Quote
 from .pricing import MAX_STOPS, haversine_km
 from .service_areas import find_area, nearest_area
-from .shapes import full_errand, route, single_errand
+from .shapes import full_errand, iso, route, single_errand, tracking
+from .simulation import start_simulation
 from .vehicles import CARGO_UNITS, fits, recommended_vehicle, too_big_for_every_vehicle
 from .validation import (
     DROPOFF_PREFERENCES,
@@ -183,6 +186,15 @@ def choose_vehicle(requested, units):
     return requested
 
 
+def booking_timeline(paid_now):
+    """The first timeline rows of a new errand."""
+    at = iso(timezone.now())
+    timeline = [{"at": at, "state": "CREATED", "status": "pending_payment"}]
+    if paid_now:
+        timeline.append({"at": at, "state": "PAYMENT_CONFIRMED", "status": "pending"})
+    return timeline
+
+
 def check_service_area(data):
     """Every address must be inside a city Aerrand serves. Otherwise 412 service_area_unavailable."""
     def inside(place):
@@ -233,17 +245,22 @@ class CreateErrandView(PublicView):
             raise validation_failed({"quote_id": ["This quote was already used for a booking. Get a new quote."]})
 
         errands = self.create_errands(request, data, quote)
+        notify(errands[0], "booked", stop_count=len(errands))
         for errand in errands:
             if errand.payment_status:
                 emit_event(errand, "errand.payment_confirmed")
 
-        body = single_errand(request, errands[0]) if len(errands) == 1 else route(errands)
+        body = single_errand(request, errands[0]) if len(errands) == 1 else route(request, errands)
         response = Response(body, status=201)
         save_response(request, path, response)
         return response
 
     def create_errands(self, request, data, quote):
         test_mode = request.environment == "test"
+        # Test keys skip payment (paid straight away), unless they ask for a checkout link,
+        # so the test payment page can be tried without a live key.
+        paid_now = test_mode and data["payment_method"] != "checkout_link"
+        checkout_token = secrets.token_urlsafe(24) if data["payment_method"] == "checkout_link" else ""
         stop_count = len(data["stops"])
         batch_id = uuid.uuid4() if stop_count > 1 else None
         prices = split_price(quote.charge_total_cents, stop_count)
@@ -260,10 +277,13 @@ class CreateErrandView(PublicView):
                     business=request.business,
                     test_mode=test_mode,
                     quote_id=quote.quote_id,
+                    api_key_prefix=request.api_key.prefix,
                     reference=stop["reference"] or data["reference"],
-                    # Test errands skip payment: paid straight away and waiting for dispatch.
-                    status="pending" if test_mode else "pending_payment",
-                    payment_status=test_mode,
+                    status="pending" if paid_now else "pending_payment",
+                    payment_status=paid_now,
+                    payment_reference="test" if paid_now else "",
+                    checkout_token=checkout_token,
+                    timeline=booking_timeline(paid_now),
                     delivery_code=new_delivery_code(),
                     batch_id=batch_id,
                     batch_index=index if batch_id else None,
@@ -398,14 +418,7 @@ class CancelErrandView(PublicView):
         if errors:
             raise validation_failed(errors)
 
-        errand.status = "cancelled"
-        errand.cancellation = {
-            "reason": reason or None,
-            "cancelled_by": "business",
-            "cancelled_at": timezone.now().strftime("%Y-%m-%dT%H:%M:%SZ"),
-        }
-        errand.save()
-        emit_event(errand, "errand.cancelled")
+        lifecycle.cancel(errand, reason, cancelled_by="business")
 
         response = Response(full_errand(request, errand))
         save_response(request, path, response)
@@ -468,3 +481,29 @@ class AttachTagsView(PublicView):
         errand.tags, sent = attach(errand.tags, tags)
         errand.save()
         return Response({"status": True, "message": "Tags added successfully", "data": sent})
+
+
+# ---------------------------------------------------------------------------
+# POST /v1/errands/{id}/simulate  (test keys only)
+# ---------------------------------------------------------------------------
+
+
+class SimulateErrandView(PublicView):
+    endpoint = "POST /v1/errands/{id}/simulate"
+
+    def post(self, request, errand_id):
+        if request.environment != "test":
+            raise ApiError(403, "test_key_required", "Simulation only works with a test key. Live deliveries get real drivers.")
+        errand = get_own_errand(request, errand_id)
+        # Optional {"step_seconds": 2}: how long the pretend driver waits between steps (0 to 10).
+        body = request.data if isinstance(request.data, dict) else {}
+        step_seconds = number(body["step_seconds"]) if "step_seconds" in body else None
+        if "step_seconds" in body and (step_seconds is None or not 0 <= step_seconds <= 10):
+            raise validation_failed({"step_seconds": ["Use a number of seconds from 0 to 10."]})
+        start_simulation(errand, proof_photo_url(request), float(step_seconds) if step_seconds is not None else None)
+        errand.refresh_from_db()
+        return Response({"status": True, "message": "Simulation started", "data": tracking(errand)}, status=202)
+
+
+def proof_photo_url(request):
+    return request.build_absolute_uri("/v1/proof-photos/test-delivery.svg")

@@ -17,6 +17,7 @@ class AerrandUser(models.Model):
         ("pending", "Pending"),
         ("approved", "Approved"),
         ("rejected", "Rejected"),
+        ("suspended", "Suspended"),  # an Aerrand admin switched off API access (admin Businesses page)
     ]
 
     user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="aerrand_user")

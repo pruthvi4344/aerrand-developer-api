@@ -2,6 +2,9 @@ import { useEffect } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import AdminLayout, { AdminPlaceholder } from './features/admin/AdminLayout';
 import BusinessVerificationPage from './features/admin/BusinessVerificationPage';
+import PaymentsPage from './features/admin/PaymentsPage';
+import AdminOverviewPage from './features/admin/AdminOverviewPage';
+import BusinessesPage from './features/admin/BusinessesPage';
 import AuthPage from './features/auth/AuthPage';
 import DashboardLayout from './features/dashboard/DashboardLayout';
 import AerrandsPage from './features/dashboard/pages/AerrandsPage';
@@ -13,6 +16,7 @@ import SettingsPage from './features/dashboard/pages/SettingsPage';
 import VerificationPage from './features/dashboard/pages/VerificationPage';
 import WalletPage from './features/dashboard/pages/WalletPage';
 import WebhooksPage from './features/dashboard/pages/WebhooksPage';
+import ShowcasePage from './features/showcase/ShowcasePage';
 import LandingPage from './pages/landing/LandingPage';
 
 // Start each new page at the top (the landing page's #anchors still work).
@@ -45,13 +49,16 @@ export function AppRoutes() {
         </Route>
         {/* Aerrand admin page. Sign-in uses the aerrand_admins collection. */}
         <Route path="/admin" element={<AdminLayout />}>
-          <Route index element={<Navigate to="verification" replace />} />
+          <Route index element={<Navigate to="overview" replace />} />
           <Route path="verification" element={<BusinessVerificationPage />} />
-          <Route path="overview" element={<AdminPlaceholder title="Overview" />} />
-          <Route path="businesses" element={<AdminPlaceholder title="Businesses" />} />
+          <Route path="payments" element={<PaymentsPage />} />
+          <Route path="overview" element={<AdminOverviewPage />} />
+          <Route path="businesses" element={<BusinessesPage />} />
           <Route path="api-usage" element={<AdminPlaceholder title="API usage" />} />
           <Route path="settings" element={<AdminPlaceholder title="Settings" />} />
         </Route>
+        {/* Live demo of the whole project (needs DEMO_MODE on the backend) */}
+        <Route path="/showcase" element={<ShowcasePage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </>

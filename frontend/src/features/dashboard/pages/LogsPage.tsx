@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { listLogs } from '../dashboardApi';
+import { listKeys, listLogs } from '../dashboardApi';
 import { Chip, EmptyState, ErrorBox, HttpStatus, PageHeader, Skeleton, clock, useLoad } from '../ui';
 import { useDashboard } from '../DashboardLayout';
 import Locked from './Locked';
@@ -12,9 +12,16 @@ const RESULTS = [
 
 export default function LogsPage() {
   const { approved } = useDashboard();
-  const { data, loading, error, reload } = useLoad(() => listLogs('all'));
   const [result, setResult] = useState<(typeof RESULTS)[number]['id']>('all');
+  const [keyPrefix, setKeyPrefix] = useState('');
+  const [day, setDay] = useState(''); // "" = the whole last 7 days
   const [query, setQuery] = useState('');
+  // The server filters by errors, key and day; the search box filters what came back.
+  const { data, loading, error, reload } = useLoad(
+    () => listLogs('all', { errorsOnly: result === 'err', keyPrefix, day }),
+    [result, keyPrefix, day],
+  );
+  const { data: keys } = useLoad(listKeys);
 
   const rows = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -40,6 +47,33 @@ export default function LogsPage() {
             </button>
           ))}
         </div>
+        <label className="db-filter">
+          <span className="db-sr">Key</span>
+          <select id="log-key" value={keyPrefix} onChange={(e) => setKeyPrefix(e.target.value)}>
+            <option value="">All keys</option>
+            {(keys ?? []).map((k) => (
+              <option key={k.id} value={k.prefix}>
+                {k.name} ({k.prefix}…)
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="db-filter">
+          <span className="db-sr">Day</span>
+          <input id="log-day" type="date" value={day} onChange={(e) => setDay(e.target.value)} />
+        </label>
+        {(keyPrefix || day) && (
+          <button
+            type="button"
+            className="db-btn db-btn--ghost db-btn--sm"
+            onClick={() => {
+              setKeyPrefix('');
+              setDay('');
+            }}
+          >
+            Clear filters
+          </button>
+        )}
         <label className="db-search">
           <span className="db-sr">Search logs</span>
           <input id="log-search" type="search" placeholder="Search by path, request ID or key" value={query} onChange={(e) => setQuery(e.target.value)} />

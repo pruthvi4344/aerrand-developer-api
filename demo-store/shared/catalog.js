@@ -19,6 +19,18 @@ export const PRODUCTS = [
   { id: "chair", name: "Oak side chair", price: 175.0, emoji: "🪑", size: "large" },
 ];
 
+// What's in the box, for the delivery record, e.g. { size: "medium", quantity: 3, description: "2 x Stoneware mug, 1 x Brass desk lamp" }.
+const SIZE_ORDER = ["small", "medium", "large", "xl"];
+export function cartToParcel(cart) {
+  const lines = PRODUCTS.filter((p) => cart[p.id] > 0);
+  const biggest = lines.reduce((size, p) => (SIZE_ORDER.indexOf(p.size) > SIZE_ORDER.indexOf(size) ? p.size : size), "small");
+  return {
+    size: biggest,
+    quantity: lines.reduce((sum, p) => sum + cart[p.id], 0),
+    description: lines.map((p) => `${cart[p.id]} x ${p.name}`).join(", ").slice(0, 255),
+  };
+}
+
 // Turn a cart ({ productId: quantity }) into Aerrand parcel counts, e.g. { small: 2, medium: 1 }.
 export function cartToParcels(cart) {
   const parcels = {};
