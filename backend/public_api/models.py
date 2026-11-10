@@ -31,6 +31,9 @@ class Errand(models.Model):
     errand_id = models.UUIDField(default=uuid.uuid4, unique=True)
     business = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="api_errands")
     test_mode = models.BooleanField(default=False)
+    # The key that booked it, copied so the dashboard can still show it after the key is revoked.
+    api_key_name = models.CharField(max_length=64, blank=True)
+    api_key_prefix = models.CharField(max_length=24, blank=True)
     quote_id = models.CharField(max_length=40)
     reference = models.CharField(max_length=255, blank=True)
     status = models.CharField(max_length=20, default="pending_payment")

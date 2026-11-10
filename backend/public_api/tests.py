@@ -331,3 +331,37 @@ class RateLimitTests(PublicApiTestCase):
                 self.client.get("/v1/service-areas")
         with patch("developer.rate_limit.time.time", return_value=1_800_000_061.0):
             self.assertEqual(self.client.get("/v1/service-areas").status_code, 200)
+
+
+class DashboardAerrandTests(PublicApiTestCase):
+    """GET /v1/aerrands/ with the dashboard login token."""
+
+    def dashboard(self, user, query=""):
+        from accounts.tokens import make_token
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {make_token(user)}")
+        return self.client.get(f"/v1/aerrands/{query}")
+
+    def test_api_booking_shows_with_the_key_that_booked_it(self):
+        created = self.create_errand()
+        response = self.dashboard(self.business, "?test=true")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(response.data), 1)
+        row = response.data[0]
+        self.assertEqual(row["id"], created["errand_id"])
+        self.assertEqual(row["externalReference"], "SHOP-1")
+        self.assertEqual(row["customer"], "Jordan")
+        self.assertEqual(row["keyName"], "Server")
+        self.assertTrue(row["keyPrefix"].startswith("aer_test_"))
+        self.assertTrue(row["testMode"])
+
+    def test_test_bookings_hidden_unless_asked_for(self):
+        self.create_errand()
+        self.assertEqual(self.dashboard(self.business).data, [])
+
+    def test_each_business_sees_only_its_own(self):
+        self.create_errand()
+        other = make_business("other@test.dev")
+        self.assertEqual(self.dashboard(other, "?test=true").data, [])
+
+    def test_api_key_is_not_accepted(self):
+        self.assertEqual(self.client.get("/v1/aerrands/").status_code, 401)

@@ -1,6 +1,6 @@
 // Dashboard data layer.
 //
-// API keys call the real backend. Everything else is still MOCKED with in-memory sample data.
+// API keys, API logs and aerrands call the real backend. Everything else is still MOCKED with in-memory sample data.
 // To connect the backend, replace each body with a call to the endpoint named in its comment
 // (TRD FR-UI-08). Keep the function names and return types so the pages do not change.
 
@@ -54,70 +54,6 @@ const deliveries: Record<string, WebhookDelivery[]> = {
     { id: 'wd_1', eventId: 'evt_5b58', type: 'aerrand.paid', status: 200, latencyMs: 61, attempt: 1, at: ago(33), testMode: true },
   ],
 };
-
-const timeline = (steps: Aerrand['status'][], start: number) =>
-  steps.map((status, i) => ({ status, at: ago(start - i * 7) }));
-
-const aerrands: Aerrand[] = [
-  {
-    id: 'aer_b7b6a4b2',
-    channel: 'api',
-    externalReference: 'ORDER-1001',
-    status: 'delivered',
-    pickup: 'Acme Warehouse, 3200 Deziel Dr',
-    dropoff: '401 Sunset Ave, Windsor',
-    stops: 1,
-    total: 10.62,
-    createdAt: ago(40),
-    testMode: true,
-    driver: 'Alex M.',
-    timeline: timeline(['searching', 'accepted', 'picked_up', 'in_transit', 'delivered'], 36),
-  },
-  {
-    id: 'aer_c19e27d0',
-    channel: 'api',
-    externalReference: 'ORDER-1002',
-    status: 'in_transit',
-    pickup: 'Acme Warehouse, 3200 Deziel Dr',
-    dropoff: '1550 Ouellette Ave, Windsor',
-    stops: 2,
-    total: 18.4,
-    createdAt: ago(22),
-    testMode: true,
-    driver: 'Priya S.',
-    timeline: timeline(['searching', 'accepted', 'picked_up', 'in_transit'], 20),
-  },
-  {
-    id: 'aer_d4410a9c',
-    channel: 'business',
-    externalReference: null,
-    status: 'searching',
-    pickup: '25 Pitt St W, Windsor',
-    dropoff: '2600 Howard Ave, Windsor',
-    stops: 1,
-    total: 12.15,
-    createdAt: ago(6),
-    testMode: false,
-    driver: null,
-    timeline: timeline(['searching'], 5),
-  },
-  {
-    id: 'aer_e08f3b11',
-    channel: 'api',
-    externalReference: 'ORDER-0998',
-    status: 'cancelled',
-    pickup: 'Acme Warehouse, 3200 Deziel Dr',
-    dropoff: '880 University Ave W, Windsor',
-    stops: 1,
-    total: 9.8,
-    createdAt: ago(60 * 26),
-    testMode: true,
-    driver: null,
-    timeline: timeline(['searching', 'cancelled'], 60 * 26 - 2),
-  },
-];
-
-
 
 const wallet: Wallet = {
   balance: 489.38,
@@ -254,10 +190,9 @@ export async function redeliver(endpointId: string, delivery: WebhookDelivery): 
 
 /* ---------------- Aerrands, logs, wallet ---------------- */
 
-// GET /order/... with channel=business,api  (TRD FR-UI-07)
+// GET /v1/aerrands/   (real: deliveries booked with this business's API keys, newest first)
 export async function listAerrands(showTest: boolean): Promise<Aerrand[]> {
-  await wait();
-  return aerrands.filter((a) => showTest || !a.testMode);
+  return backend(showTest ? '/v1/aerrands/?test=true' : '/v1/aerrands/');
 }
 
 // GET /v1/api-logs/   (real: every request made with this business's API keys, last 7 days)

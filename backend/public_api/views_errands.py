@@ -259,6 +259,8 @@ class CreateErrandView(PublicView):
                 Errand.objects.create(
                     business=request.business,
                     test_mode=test_mode,
+                    api_key_name=request.api_key.name,
+                    api_key_prefix=request.api_key.prefix,
                     quote_id=quote.quote_id,
                     reference=stop["reference"] or data["reference"],
                     # Test errands skip payment: paid straight away and waiting for dispatch.

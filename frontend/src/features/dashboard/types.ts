@@ -77,12 +77,15 @@ export interface WebhookDelivery {
   testMode: boolean;
 }
 
+// Same values the backend stores on api_errands.
 export type AerrandStatus =
   | 'pending_payment'
-  | 'searching'
+  | 'pending'
   | 'accepted'
+  | 'arrived'
   | 'picked_up'
   | 'in_transit'
+  | 'arrived_dropoff'
   | 'delivered'
   | 'cancelled';
 
@@ -99,6 +102,11 @@ export interface Aerrand {
   testMode: boolean;
   driver: string | null;
   timeline: { status: AerrandStatus; at: string }[];
+  customer: string | null; // receiver at the drop-off
+  items: string | null; // e.g. "Shoes (small)" or "2 x medium"
+  vehicle: string | null;
+  keyName: string | null; // the API key that booked it
+  keyPrefix: string | null;
 }
 
 export interface ApiLog {
