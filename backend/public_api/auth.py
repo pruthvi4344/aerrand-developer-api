@@ -13,6 +13,7 @@ import hmac
 import re
 from datetime import timedelta
 
+from django.conf import settings
 from django.utils import timezone
 
 from developer.keys import hash_key
@@ -51,6 +52,8 @@ def check_api_key(request, endpoint):
     if api_key is None or not hmac.compare_digest(api_key.key_hash, key_hash):
         raise invalid_key()
     request.logged_key = api_key  # so this request shows in the business's API logs, even if it fails below
+    if api_key.owner.username == settings.SHOWCASE_EMAIL and not settings.DEMO_MODE:
+        raise invalid_key()  # the showcase's demo key only works while demo mode is on
     if api_key.status == "revoked" or api_key.is_expired() or not api_key.owner.is_active:
         raise invalid_key()
 
@@ -66,12 +69,12 @@ def check_api_key(request, endpoint):
         )
 
     # 3. The business must be approved by an Aerrand admin.
-    if approval_status(api_key.owner) != "approved":
-        raise ApiError(
-            412,
-            "business_not_approved",
-            "Your business is still under review. You can use the API once Aerrand approves it.",
-        )
+    status = approval_status(api_key.owner)
+    if status != "approved":
+        message = "Your business is still under review. You can use the API once Aerrand approves it."
+        if status == "suspended":
+            message = "Aerrand has suspended API access for your business. Contact Aerrand to turn it back on."
+        raise ApiError(412, "business_not_approved", message, {"approval_status": status})
 
     # 4. The key must have the permission this endpoint needs.
     needed = ENDPOINT_SCOPES[endpoint]

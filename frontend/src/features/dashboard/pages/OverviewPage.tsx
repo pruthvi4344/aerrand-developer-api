@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
-import { getWallet, listAerrands, listEndpoints, listKeys, listLogs } from '../dashboardApi';
+import { listAerrands, listEndpoints, listKeys, listLogs } from '../dashboardApi';
 import { useDashboard } from '../DashboardLayout';
-import { Chip, HttpStatus, PageHeader, Skeleton, money, timeAgo, useLoad } from '../ui';
+import { Chip, HttpStatus, PageHeader, Skeleton, timeAgo, useLoad } from '../ui';
 
 export default function OverviewPage() {
   const { user, approved, showTest, verificationStatus } = useDashboard();
@@ -11,18 +11,19 @@ export default function OverviewPage() {
     more_info: 'We need a little more information from you.',
     rejected: 'We couldn’t verify you yet. See the note and resubmit.',
   };
-  const { data } = useLoad(
-    () => Promise.all([listKeys(), listEndpoints(), listAerrands(true), listLogs('all'), getWallet()]),
-    [],
-  );
+  // All real data from the backend. Deliveries follow the "Show test data" switch.
+  const { data } = useLoad(() => Promise.all([listKeys(), listEndpoints(), listAerrands(showTest), listLogs('all')]), [showTest]);
 
-  const [keys, endpoints, aerrands, logs, wallet] = data ?? [[], [], [], [], null];
+  const [keys, endpoints, aerrands, logs] = data ?? [[], [], [], []];
   const activeKeys = keys.filter((k) => k.status === 'active');
   const dayAgo = Date.now() - 86_400_000;
   const requests24 = logs.filter((l) => new Date(l.at).getTime() > dayAgo);
   const errors24 = requests24.filter((l) => l.status >= 400).length;
-  const apiAerrands = aerrands.filter((a) => a.channel === 'api' && (showTest || !a.testMode));
+  const apiAerrands = aerrands.filter((a) => a.channel === 'api');
+  const inProgress = apiAerrands.filter((a) => a.status !== 'delivered' && a.status !== 'cancelled').length;
   const testBooked = aerrands.some((a) => a.channel === 'api' && a.testMode);
+  const enabledEndpoints = endpoints.filter((e) => e.enabled);
+  const failingEndpoints = enabledEndpoints.filter((e) => e.lastDelivery && (e.lastDelivery.status === null || e.lastDelivery.status >= 300));
   const liveKey = keys.some((k) => k.environment === 'live' && k.status === 'active');
 
   const steps = [
@@ -36,7 +37,7 @@ export default function OverviewPage() {
     { done: approved && activeKeys.some((k) => k.environment === 'test'), title: 'Create a test key', text: 'Test keys book pretend deliveries.', to: '/dashboard/api-keys', disabled: !approved },
     { done: approved && endpoints.length > 0, title: 'Add a webhook', text: 'So your system hears about every step.', to: '/dashboard/webhooks', disabled: !approved },
     { done: approved && testBooked, title: 'Book a test aerrand', text: 'Quote, then book, using the quickstart.', to: '/dashboard/docs' },
-    { done: approved && liveKey, title: 'Go live', text: 'Create a live key and top up your wallet.', to: '/dashboard/api-keys', disabled: !approved },
+    { done: approved && liveKey, title: 'Go live', text: 'Create a live key and book a real delivery.', to: '/dashboard/api-keys', disabled: !approved },
   ];
   const doneCount = steps.filter((s) => s.done).length;
   const firstName = user.name.split(' ')[0];
@@ -85,20 +86,30 @@ export default function OverviewPage() {
               <small>{errors24 ? `${errors24} returned an error` : 'No errors'}</small>
             </div>
             <div className="db-stat">
-              <span>Aerrands from the API</span>
+              <span>Deliveries</span>
               <strong>{apiAerrands.length}</strong>
-              <small>{showTest ? 'Including test data' : 'Live only'}</small>
+              <small>
+                {inProgress} in progress · {showTest ? 'including test data' : 'live only'}
+              </small>
             </div>
             <div className="db-stat">
               <span>Active keys</span>
               <strong>{activeKeys.length}</strong>
-              <small>{endpoints.length} webhook endpoint{endpoints.length === 1 ? '' : 's'}</small>
+              <small>
+                {activeKeys.filter((k) => k.environment === 'test').length} test · {activeKeys.filter((k) => k.environment === 'live').length} live
+              </small>
             </div>
             <div className="db-stat">
-              <span>Wallet balance</span>
-              <strong>{wallet ? money(wallet.balance) : '—'}</strong>
+              <span>Webhook endpoints</span>
+              <strong>{enabledEndpoints.length}</strong>
               <small>
-                <Link to="/dashboard/wallet">Top up</Link>
+                {failingEndpoints.length ? (
+                  <Link to="/dashboard/webhooks">{failingEndpoints.length} failing</Link>
+                ) : endpoints.length ? (
+                  'All delivering'
+                ) : (
+                  <Link to="/dashboard/webhooks">Add one</Link>
+                )}
               </small>
             </div>
           </section>
@@ -110,6 +121,7 @@ export default function OverviewPage() {
                 See all logs
               </Link>
             </div>
+            {logs.length === 0 && <p className="db-muted">No API requests yet. They show up here as soon as one of your keys is used.</p>}
             <ul className="db-recent">
               {logs.slice(0, 6).map((l) => (
                 <li key={l.id}>

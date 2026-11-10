@@ -15,6 +15,7 @@ from .auth import check_api_key
 from .errors import ApiError, error_response, validation_failed
 from .models import Errand, IdempotencyRecord
 from .scopes import ENDPOINT_SCOPES
+from .webhooks import maybe_retry_soon
 
 IDEMPOTENCY_HOURS = 24
 
@@ -28,6 +29,7 @@ class PublicView(RequestLogMixin, APIView):
 
     def initial(self, request, *args, **kwargs):
         super().initial(request, *args, **kwargs)
+        maybe_retry_soon()  # send any webhook retries that are due (at most once a minute)
         if ENDPOINT_SCOPES[self.endpoint] is not None:
             check_api_key(request, self.endpoint)
 

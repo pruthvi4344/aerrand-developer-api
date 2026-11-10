@@ -46,6 +46,13 @@ def payment_state(errand):
     return "paid" if errand.payment_status else "unpaid"
 
 
+def checkout_url(request, errand):
+    """Link to the test payment page, while a checkout_link booking is still unpaid."""
+    if errand.payment_status or not errand.checkout_token or errand.status == "cancelled":
+        return None
+    return request.build_absolute_uri(f"/v1/test-payments/{errand.checkout_token}/")
+
+
 def tracking_links(request, errand):
     business_site = getattr(settings, "AERRAND_BUSINESS_WEB_URL", "https://business.aerrand.com").rstrip("/")
     return {
@@ -66,7 +73,12 @@ def single_errand(request, errand):
         "scheduled_at": iso(errand.scheduled_at),
         "delivery_code": errand.delivery_code,
         "pricing": pricing(errand),
-        "payment": {"status": payment_state(errand), "method": errand.payment_method, "checkout_url": None, "reference": None},
+        "payment": {
+            "status": payment_state(errand),
+            "method": errand.payment_method,
+            "checkout_url": checkout_url(request, errand),
+            "reference": errand.payment_reference or None,
+        },
         "pickup": place(errand.pickup),
         "dropoff": place(errand.dropoff),
         "tracking": tracking_links(request, errand),
@@ -90,7 +102,7 @@ def route_stop(errand):
     }
 
 
-def route(errands):
+def route(request, errands):
     """Response for creating a multi-stop route (section 3)."""
     first = errands[0]
     return {
@@ -104,6 +116,7 @@ def route(errands):
             "status": payment_state(first),
             "method": first.payment_method,
             "total": money_text(first.charge_total_cents),
+            "checkout_url": checkout_url(request, first),
             "covers": [str(e.errand_id) for e in errands],
         },
         "stops": [route_stop(e) for e in errands],

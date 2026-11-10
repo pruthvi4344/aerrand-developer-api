@@ -167,24 +167,43 @@ function EndpointDetail({
   onTested: () => void;
 }) {
   const toast = useToast();
-  const { data: rows, setData, loading } = useLoad(() => listDeliveries(endpoint.id), [endpoint.id]);
+  const { data: rows, setData, loading, reload } = useLoad(() => listDeliveries(endpoint.id), [endpoint.id]);
   const [testing, setTesting] = useState(false);
   const [retrying, setRetrying] = useState<string | null>(null);
 
+  // New events arrive as deliveries happen, so keep the history fresh.
+  useEffect(() => {
+    const timer = setInterval(reload, 10_000);
+    return () => clearInterval(timer);
+  }, [reload]);
+
+  const accepted = (d: WebhookDelivery) => d.status !== null && d.status < 300;
+
   async function test() {
     setTesting(true);
-    const d = await sendTestEvent(endpoint.id);
-    setData([d, ...(rows ?? [])]);
-    setTesting(false);
-    onTested();
+    try {
+      const d = await sendTestEvent(endpoint.id);
+      setData([d, ...(rows ?? [])]);
+      toast(accepted(d) ? 'Test event delivered' : 'Test event sent, but your server did not accept it', accepted(d) ? 'good' : 'bad');
+      onTested();
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Could not send the test event.', 'bad');
+    } finally {
+      setTesting(false);
+    }
   }
 
-  async function retry(d: WebhookDelivery) {
+  async function resend(d: WebhookDelivery) {
     setRetrying(d.id);
-    const n = await redeliver(endpoint.id, d);
-    setData([n, ...(rows ?? [])]);
-    setRetrying(null);
-    toast(`Redelivered ${d.type}`);
+    try {
+      const n = await redeliver(endpoint.id, d);
+      setData([n, ...(rows ?? [])]);
+      toast(accepted(n) ? `Resent ${d.type}` : `Resent ${d.type}, but your server did not accept it`, accepted(n) ? 'good' : 'bad');
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Could not resend it.', 'bad');
+    } finally {
+      setRetrying(null);
+    }
   }
 
   return (
@@ -235,16 +254,16 @@ function EndpointDetail({
                   </td>
                   <td data-label="Result">
                     <HttpStatus code={d.status} />
+                    {d.error && <small className="db-sub">{d.error}</small>}
+                    {d.nextRetryAt && <small className="db-sub">Next try {timeAgo(d.nextRetryAt).toLowerCase()}</small>}
                   </td>
                   <td data-label="Time taken">{d.latencyMs} ms</td>
                   <td data-label="Attempt">{d.attempt}</td>
                   <td data-label="Sent">{clock(d.at)}</td>
                   <td className="db-row-actions">
-                    {(d.status === null || d.status >= 300) && (
-                      <button type="button" className="db-btn db-btn--ghost db-btn--sm" onClick={() => retry(d)} disabled={retrying === d.id}>
-                        {retrying === d.id ? 'Sending…' : 'Redeliver'}
-                      </button>
-                    )}
+                    <button type="button" className="db-btn db-btn--ghost db-btn--sm" onClick={() => resend(d)} disabled={retrying === d.id}>
+                      {retrying === d.id ? 'Sending…' : 'Resend'}
+                    </button>
                   </td>
                 </tr>
               ))}
@@ -261,13 +280,14 @@ function AddEndpointModal({ onClose, onCreated }: { onClose: () => void; onCreat
   const [url, setUrl] = useState('');
   const [description, setDescription] = useState('');
   const [all, setAll] = useState(true);
-  const [events, setEvents] = useState<WebhookEvent[]>(['aerrand.accepted', 'aerrand.picked_up', 'aerrand.delivered', 'aerrand.cancelled']);
+  const [events, setEvents] = useState<WebhookEvent[]>(['errand.accepted', 'errand.in_transit', 'errand.delivered', 'errand.cancelled']);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (!/^https:\/\/[^\s]+\.[^\s]+/i.test(url.trim())) return setError('Enter a full https URL, for example https://your-store.com/hooks/aerrand');
+    // A quick check here; the server decides which URLs are allowed (it also allows http://localhost while developing).
+    if (!/^https?:\/\/\S+/i.test(url.trim())) return setError('Enter a full https URL, for example https://your-store.com/hooks/aerrand');
     if (!all && events.length === 0) return setError('Pick at least one event.');
     setBusy(true);
     setError('');

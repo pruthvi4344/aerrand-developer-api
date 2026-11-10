@@ -1,13 +1,14 @@
 """All quote maths for POST /v1/quotes. Money is worked out with Decimal and rounded to cents.
 
-Distance is a straight line between points (haversine), not a driving route. No maps API yet.
+Distance is the driving distance from OSRM (routing.py), or a straight line if OSRM is down.
 """
 
-import math
 from decimal import ROUND_HALF_UP, Decimal
 from zoneinfo import ZoneInfo
 
 from . import vehicles
+from .routing import road_km
+from .routing import straight_line_km as haversine_km  # noqa: F401  (other files import it from here)
 
 # ---------------------------------------------------------------------------
 # PLACEHOLDER - confirm real numbers with Aerrand.
@@ -44,13 +45,6 @@ LOCAL_TIME = ZoneInfo("America/Toronto")
 PARCEL_SIZES = ["small", "medium", "large", "xl"]
 
 
-def haversine_km(lat1, lng1, lat2, lng2):
-    """Straight-line distance between two points on Earth, in km."""
-    lat1, lng1, lat2, lng2 = map(math.radians, [float(lat1), float(lng1), float(lat2), float(lng2)])
-    a = math.sin((lat2 - lat1) / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin((lng2 - lng1) / 2) ** 2
-    return 6371.0 * 2 * math.asin(math.sqrt(a))
-
-
 def money(value):
     """Round to cents."""
     return Decimal(value).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
@@ -71,7 +65,7 @@ def route_quote(pickup, stops):
     """Price one pickup and 1-5 stops. stops = [{"lat", "lng", "parcels": {"small": 2, ...}}]."""
     # Distance: pickup -> stop 1 -> stop 2 -> ... in the order given.
     points = [pickup] + stops
-    km = sum(haversine_km(a["lat"], a["lng"], b["lat"], b["lng"]) for a, b in zip(points, points[1:]))
+    km = road_km(points)  # driving distance (OSRM), or straight line if OSRM is down
     route_km = Decimal(str(round(km, 2)))
 
     total_parcels = 0
@@ -142,7 +136,7 @@ def guard_fee(declared_value):
 
 def parcel_quote(pickup, dropoff, size, priority, declared_value, when):
     """Price one pickup -> one drop-off. size is a tier name; when is the delivery time (datetime)."""
-    km = Decimal(str(round(haversine_km(pickup["lat"], pickup["lng"], dropoff["lat"], dropoff["lng"]), 2)))
+    km = Decimal(str(round(road_km([pickup, dropoff]), 2)))
     distance_add_on = money(km * PARCEL_PRICE_PER_KM)
     size_add_on = PARCEL_SIZE_ADD_ON[size]
     label, rush, night = time_surcharge(when)

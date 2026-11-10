@@ -39,18 +39,16 @@ export interface CreatedKey {
   secret: string; // full key, shown once
 }
 
+// Event types from Aerrand's document, section 7e.
 export const WEBHOOK_EVENTS = [
-  'aerrand.created',
-  'aerrand.paid',
-  'aerrand.searching',
-  'aerrand.accepted',
-  'aerrand.arrived_at_pickup',
-  'aerrand.picked_up',
-  'aerrand.in_transit',
-  'aerrand.stop_delivered',
-  'aerrand.delivered',
-  'aerrand.cancelled',
-  'aerrand.payment_expired',
+  'errand.payment_confirmed',
+  'errand.accepted',
+  'errand.arrived_pickup',
+  'errand.in_transit',
+  'errand.arrived_dropoff',
+  'errand.delivered',
+  'errand.cancelled',
+  'errand.dropoff_updated',
 ] as const;
 
 export type WebhookEvent = (typeof WEBHOOK_EVENTS)[number];
@@ -69,36 +67,63 @@ export interface WebhookEndpoint {
 export interface WebhookDelivery {
   id: string;
   eventId: string;
-  type: WebhookEvent;
-  status: number | null; // null = timed out
+  type: WebhookEvent | 'webhook.test';
+  status: number | null; // null = no answer (timeout or connection error)
+  error: string | null; // why it failed, e.g. "ConnectTimeout"
+  nextRetryAt: string | null; // when we'll try again, if it failed
   latencyMs: number;
   attempt: number;
   at: string;
   testMode: boolean;
 }
 
+// Statuses from Aerrand's document, section 7b.
 export type AerrandStatus =
   | 'pending_payment'
-  | 'searching'
+  | 'pending'
+  | 'broadcasted'
   | 'accepted'
+  | 'arrived'
   | 'picked_up'
   | 'in_transit'
+  | 'arrived_dropoff'
   | 'delivered'
   | 'cancelled';
 
+// One delivery, as GET /v1/dashboard/errands/ returns it.
 export interface Aerrand {
   id: string;
   channel: 'api' | 'business';
-  externalReference: string | null;
+  reference: string | null;
   status: AerrandStatus;
   pickup: string;
   dropoff: string;
   stops: number;
+  items: string | null;
+  vehicleType: string | null;
   total: number;
-  createdAt: string;
+  price: number;
+  paid: boolean;
+  paymentMethod: string;
+  keyPrefix: string | null;
   testMode: boolean;
-  driver: string | null;
-  timeline: { status: AerrandStatus; at: string }[];
+  driver: { name: string; vehicleType: string; vehicleModel: string; plate: string; rating: number } | null;
+  proofPhotoUrl: string | null;
+  timeline: { status: AerrandStatus; state: string; at: string }[];
+  canSimulate: boolean;
+  simulating: boolean;
+  createdAt: string;
+}
+
+export interface AppNotification {
+  id: string;
+  kind: 'booked' | 'driver_assigned' | 'delivered' | 'cancelled';
+  title: string;
+  body: string;
+  errandId: string;
+  testMode: boolean;
+  read: boolean;
+  createdAt: string;
 }
 
 export interface ApiLog {

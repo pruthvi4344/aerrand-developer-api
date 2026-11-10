@@ -2,6 +2,7 @@ from datetime import timedelta
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -122,7 +123,11 @@ MAX_LOG_ROWS = 500
 class ApiLogListView(DashboardView):
     """GET /v1/api-logs/: this business's API requests from the last 7 days, newest first.
 
-    Optional ?environment=test or ?environment=live.
+    Optional filters:
+      ?environment=test|live
+      ?errors=true                only failed requests (status 400 or higher)
+      ?key=aer_test_7Kc2Qm        only requests made with this key (its prefix)
+      ?from=<ISO time>&to=<ISO time>   only requests in this time range (the dashboard sends one day)
     """
 
     def get(self, request):
@@ -130,9 +135,18 @@ class ApiLogListView(DashboardView):
         ApiRequestLog.objects.filter(created_at__lt=week_ago).delete()  # keep only 7 days
 
         logs = ApiRequestLog.objects.filter(business=request.user, created_at__gte=week_ago)
-        environment = request.query_params.get("environment")
-        if environment in ("test", "live"):
-            logs = logs.filter(environment=environment)
+        params = request.query_params
+        if params.get("environment") in ("test", "live"):
+            logs = logs.filter(environment=params["environment"])
+        if params.get("errors") == "true":
+            logs = logs.filter(status_code__gte=400)
+        if params.get("key"):
+            logs = logs.filter(key_prefix=params["key"])
+        start, end = parse_datetime(params.get("from") or ""), parse_datetime(params.get("to") or "")
+        if start:
+            logs = logs.filter(created_at__gte=start)
+        if end:
+            logs = logs.filter(created_at__lt=end)
 
         return Response(
             [

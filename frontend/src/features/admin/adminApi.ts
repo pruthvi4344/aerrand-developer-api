@@ -156,3 +156,62 @@ export function emailCheck(email: string, website: string): { tone: 'good' | 'wa
   if (site && (d === site || d.endsWith(`.${site}`))) return { tone: 'good', text: 'Work email matches website' };
   return { tone: 'warn', text: site ? `Email domain differs from ${site}` : 'No website to compare' };
 }
+
+/* ---------------- Payments (invoice bookings) ---------------- */
+
+export interface UnpaidInvoice {
+  errand_id: string;
+  business: string;
+  reference: string | null;
+  dropoff: string;
+  stops: number;
+  total: string;
+  method: string;
+  test_mode: boolean;
+  created_at: string;
+}
+
+export async function listUnpaidInvoices(): Promise<UnpaidInvoice[]> {
+  return adminFetch('/v1/admin/payments/');
+}
+
+export async function markInvoicePaid(errandId: string): Promise<UnpaidInvoice> {
+  return adminFetch(`/v1/admin/payments/${errandId}/mark-paid/`, 'POST', {});
+}
+
+/* ---------------- Businesses and overview ---------------- */
+
+export interface AdminBusiness {
+  id: string;
+  name: string;
+  business: string;
+  email: string;
+  status: 'pending' | 'approved' | 'rejected' | 'suspended';
+  activeKeys: number;
+  deliveries: number;
+  lastApiUse: string | null;
+  joinedAt: string;
+}
+
+export interface AdminOverview {
+  pendingApprovals: number;
+  deliveriesToday: number;
+  liveDeliveriesToday: number;
+  apiCallsToday: number;
+  apiErrorsToday: number;
+  failedWebhooksToday: number;
+  webhooksGivenUp: number;
+  suspendedBusinesses: number;
+}
+
+export async function listBusinesses(): Promise<AdminBusiness[]> {
+  return adminFetch('/v1/admin/businesses/');
+}
+
+export async function setSuspended(id: string, suspend: boolean): Promise<AdminBusiness> {
+  return adminFetch(`/v1/admin/businesses/${id}/${suspend ? 'suspend' : 'unsuspend'}/`, 'POST', {});
+}
+
+export async function getAdminOverview(): Promise<AdminOverview> {
+  return adminFetch('/v1/admin/overview/');
+}

@@ -65,6 +65,7 @@ export default function Checkout({ cart, onQuantity, onPlaced, onSettings }) {
           pickup,
           dropoff,
           vehicleType: vehicle,
+          cart,
           quoteId: quote.quote_id,
           customerName,
           customerPhone,
