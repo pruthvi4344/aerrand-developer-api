@@ -26,5 +26,6 @@ ENDPOINT_SCOPES = {
     "GET /v1/errands/{id}": "aerrands:read",
     "GET /v1/errands/{id}/tracking": "aerrands:read",
     "POST /v1/errands/{id}/cancel": "aerrands:cancel",
+    "POST /v1/errands/{id}/simulate": "aerrands:write",  # test keys only
     "GET /v1/errands/{id}/public": None,  # the errand id is the token
 }

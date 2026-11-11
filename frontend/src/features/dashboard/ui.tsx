@@ -53,7 +53,9 @@ export function useLoad<T>(load: () => Promise<T>, deps: unknown[] = []) {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [...deps, tick]);
-  return { data, setData, error, loading, reload: () => setTick((t) => t + 1) };
+  // useCallback keeps reload the same function between renders, so it's safe to use in timers.
+  const reload = useCallback(() => setTick((t) => t + 1), []);
+  return { data, setData, error, loading, reload };
 }
 
 /* ---------------- Small components ---------------- */
@@ -265,6 +267,7 @@ const PATHS: Record<string, string> = {
   verify: 'M12 3l7 3v6c0 4.5-3 7.7-7 9-4-1.3-7-4.5-7-9V6zM9 12l2 2 4-4',
   signout: 'M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10',
   menu: 'M4 7h16M4 12h16M4 17h16',
+  bell: 'M6 16v-5a6 6 0 0 1 12 0v5l2 2H4zM10 20a2 2 0 0 0 4 0',
 };
 
 export function Icon({ name }: { name: keyof typeof PATHS | string }) {

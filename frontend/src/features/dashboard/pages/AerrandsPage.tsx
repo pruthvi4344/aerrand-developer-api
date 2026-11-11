@@ -1,23 +1,28 @@
-import { useEffect, useRef, useMemo, useState } from 'react';
-import { listAerrands } from '../dashboardApi';
+import { useEffect, useMemo, useState } from 'react';
+import { listAerrands, simulateAerrand } from '../dashboardApi';
 import { useDashboard } from '../DashboardLayout';
 import { Aerrand, AerrandStatus } from '../types';
 import { Chip, EmptyState, ErrorBox, Modal, PageHeader, Skeleton, clock, money, useLoad, useToast } from '../ui';
 
-const LABEL: Record<AerrandStatus, string> = {
+const REFRESH_MS = 10_000; // check for new deliveries and status changes every 10 seconds
+
+export const STATUS_LABEL: Record<AerrandStatus, string> = {
   pending_payment: 'Waiting for payment',
-  pending: 'Finding a driver',
-  accepted: 'Driver on the way',
+  pending: 'Paid, waiting for dispatch',
+  broadcasted: 'Finding a driver',
+  accepted: 'Driver on the way to pickup',
   arrived: 'Driver at pickup',
   picked_up: 'Picked up',
   in_transit: 'On the way',
-  arrived_dropoff: 'At drop-off',
+  arrived_dropoff: 'Driver at the door',
   delivered: 'Delivered',
   cancelled: 'Cancelled',
 };
-const TONE: Record<AerrandStatus, 'good' | 'warn' | 'bad' | 'brand' | 'neutral'> = {
+
+export const STATUS_TONE: Record<AerrandStatus, 'good' | 'warn' | 'bad' | 'brand' | 'neutral'> = {
   pending_payment: 'warn',
   pending: 'warn',
+  broadcasted: 'warn',
   accepted: 'brand',
   arrived: 'brand',
   picked_up: 'brand',
@@ -27,25 +32,6 @@ const TONE: Record<AerrandStatus, 'good' | 'warn' | 'bad' | 'brand' | 'neutral'>
   cancelled: 'neutral',
 };
 
-const POLL_MS = 15_000; // how often to check for new bookings while this page is open
-const SEEN_KEY = 'pk-aerrands-seen'; // when this browser last opened the page
-
-function readSeen(email: string) {
-  try {
-    return localStorage.getItem(`${SEEN_KEY}:${email}`);
-  } catch {
-    return null;
-  }
-}
-
-function writeSeen(email: string, at: string) {
-  try {
-    localStorage.setItem(`${SEEN_KEY}:${email}`, at);
-  } catch {
-    /* storage blocked: deliveries just won't be marked new next time */
-  }
-}
-
 const FILTERS: { id: 'all' | 'active' | 'delivered' | 'cancelled'; label: string }[] = [
   { id: 'all', label: 'All' },
   { id: 'active', label: 'In progress' },
@@ -53,60 +39,57 @@ const FILTERS: { id: 'all' | 'active' | 'delivered' | 'cancelled'; label: string
   { id: 'cancelled', label: 'Cancelled' },
 ];
 
+const statusLabel = (status: string) => STATUS_LABEL[status as AerrandStatus] ?? status;
+const statusTone = (status: string) => STATUS_TONE[status as AerrandStatus] ?? 'neutral';
+
 export default function AerrandsPage() {
-  const { showTest, user } = useDashboard();
+  const { showTest } = useDashboard();
   const toast = useToast();
-  const { data, setData, loading, error, reload } = useLoad(() => listAerrands(showTest), [showTest]);
+  const { data, loading, error, reload } = useLoad(() => listAerrands(showTest), [showTest]);
   const [filter, setFilter] = useState<(typeof FILTERS)[number]['id']>('all');
   const [query, setQuery] = useState('');
-  const [open, setOpen] = useState<Aerrand | null>(null);
+  const [openId, setOpenId] = useState<string | null>(null);
 
-  // Deliveries booked since the last visit, or while the page is open, get a "New" badge.
-  const [lastSeen] = useState(() => readSeen(user.email));
-  const [arrived, setArrived] = useState<Set<string>>(() => new Set());
-  const known = useRef<Set<string> | null>(null);
-  const isNew = (a: Aerrand) => arrived.has(a.id) || (lastSeen !== null && a.createdAt > lastSeen);
-
+  // Keep the list (and an open detail panel) up to date.
   useEffect(() => {
-    if (!data) return;
-    if (known.current !== null) {
-      const fresh = data.filter((a) => !known.current!.has(a.id));
-      if (fresh.length) {
-        setArrived((s) => new Set([...s, ...fresh.map((a) => a.id)]));
-        fresh.forEach((a) =>
-          toast(`New delivery ${a.externalReference ?? ''} to ${a.dropoff}${a.keyName ? ` (key: ${a.keyName})` : ''}`),
-        );
-      }
-    }
-    known.current = new Set(data.map((a) => a.id));
-    writeSeen(user.email, new Date().toISOString());
-  }, [data, toast, user.email]);
-
-  useEffect(() => {
-    known.current = null; // switching test data on or off is not "new deliveries"
-    const timer = setInterval(() => {
-      if (document.visibilityState !== 'visible') return;
-      listAerrands(showTest).then(setData).catch(() => undefined); // keep the last list if a check fails
-    }, POLL_MS);
+    const timer = setInterval(reload, REFRESH_MS);
     return () => clearInterval(timer);
-  }, [showTest, setData]);
+  }, [reload]);
 
   const rows = useMemo(() => {
     const q = query.trim().toLowerCase();
     return (data ?? []).filter((a) => {
-      if (filter === 'active' && (a.status === 'delivered' || a.status === 'cancelled')) return false;
+      const finished = a.status === 'delivered' || a.status === 'cancelled';
+      if (filter === 'active' && finished) return false;
       if (filter === 'delivered' && a.status !== 'delivered') return false;
       if (filter === 'cancelled' && a.status !== 'cancelled') return false;
-      if (q && !`${a.id} ${a.externalReference ?? ''} ${a.dropoff}`.toLowerCase().includes(q)) return false;
+      if (q && !`${a.id} ${a.reference ?? ''} ${a.dropoff} ${a.items ?? ''}`.toLowerCase().includes(q)) return false;
       return true;
     });
   }, [data, filter, query]);
+
+  const open = data?.find((a) => a.id === openId) ?? null;
+
+  async function simulate(a: Aerrand) {
+    try {
+      await simulateAerrand(a.id);
+      toast('A test driver is on the way. Watch the status change.');
+      reload();
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Could not start the simulation.', 'bad');
+    }
+  }
 
   return (
     <>
       <PageHeader
         title="Aerrands"
-        description="Deliveries your customers booked through your API keys. New bookings show up here automatically."
+        description="Deliveries booked through your API keys. This page checks for updates every 10 seconds."
+        action={
+          <button type="button" className="db-btn db-btn--ghost" onClick={reload} disabled={loading}>
+            {loading ? 'Refreshing…' : 'Refresh'}
+          </button>
+        }
       />
 
       <div className="db-toolbar">
@@ -119,7 +102,7 @@ export default function AerrandsPage() {
         </div>
         <label className="db-search">
           <span className="db-sr">Search aerrands</span>
-          <input id="aerrand-search" type="search" placeholder="Search by order reference or address" value={query} onChange={(e) => setQuery(e.target.value)} />
+          <input id="aerrand-search" type="search" placeholder="Search by reference, address or item" value={query} onChange={(e) => setQuery(e.target.value)} />
         </label>
       </div>
 
@@ -128,8 +111,12 @@ export default function AerrandsPage() {
 
       {data && rows.length === 0 && (
         <div className="db-card">
-          <EmptyState image="package" title={data.length ? 'Nothing matches' : 'No aerrands yet'}>
-            {data.length ? 'Try a different filter or search.' : showTest ? 'Book one with a test key to see it here.' : 'Turn on “Show test data” to see test bookings.'}
+          <EmptyState image="package" title={data.length ? 'Nothing matches' : 'No deliveries yet'}>
+            {data.length
+              ? 'Try a different filter or search.'
+              : showTest
+                ? 'Book one with an API key (for example from the demo store) and it appears here.'
+                : 'Turn on “Show test data” to see test bookings.'}
           </EmptyState>
         </div>
       )}
@@ -140,10 +127,9 @@ export default function AerrandsPage() {
             <thead>
               <tr>
                 <th>Delivery</th>
-                <th>Order ref</th>
-                <th>Customer</th>
+                <th>Reference</th>
                 <th>Drop-off</th>
-                <th>API key</th>
+                <th>Driver</th>
                 <th>Status</th>
                 <th>Total</th>
                 <th>Booked</th>
@@ -151,36 +137,25 @@ export default function AerrandsPage() {
             </thead>
             <tbody>
               {rows.map((a) => (
-                <tr key={a.id} onClick={() => setOpen(a)} className={isNew(a) ? 'is-new' : undefined}>
+                <tr key={a.id} onClick={() => setOpenId(a.id)}>
                   <td data-label="Delivery">
-                    <button type="button" className="db-row-link" onClick={() => setOpen(a)} title={a.id}>
+                    <button type="button" className="db-row-link" onClick={() => setOpenId(a.id)}>
                       <code>{a.id.slice(0, 8)}</code>
                     </button>
                     <span className="db-badges">
-                      {isNew(a) && <Chip tone="good">New</Chip>}
-                      {a.channel === 'api' && <Chip tone="brand">API</Chip>}
+                      <Chip tone="brand">API</Chip>
                       {a.testMode && <Chip tone="test">Test</Chip>}
                     </span>
-                  </td>
-                  <td data-label="Order ref">{a.externalReference ?? <span className="db-muted">—</span>}</td>
-                  <td data-label="Customer">
-                    {a.customer ?? <span className="db-muted">—</span>}
                     {a.items && <small className="db-sub">{a.items}</small>}
                   </td>
+                  <td data-label="Reference">{a.reference ?? <span className="db-muted">—</span>}</td>
                   <td data-label="Drop-off">
                     {a.dropoff}
-                    {a.stops > 1 && <small className="db-sub">+{a.stops - 1} more stop</small>}
+                    {a.stops > 1 && <small className="db-sub">Part of a {a.stops}-stop route</small>}
                   </td>
-                  <td data-label="API key">
-                    {a.keyName ?? <span className="db-muted">—</span>}
-                    {a.keyPrefix && (
-                      <small className="db-sub">
-                        <code>{a.keyPrefix}…</code>
-                      </small>
-                    )}
-                  </td>
+                  <td data-label="Driver">{a.driver ? a.driver.name : <span className="db-muted">Not yet</span>}</td>
                   <td data-label="Status">
-                    <Chip tone={TONE[a.status]}>{LABEL[a.status]}</Chip>
+                    <Chip tone={statusTone(a.status)}>{statusLabel(a.status)}</Chip>
                   </td>
                   <td data-label="Total">{money(a.total)}</td>
                   <td data-label="Booked">{clock(a.createdAt)}</td>
@@ -191,63 +166,86 @@ export default function AerrandsPage() {
         </div>
       )}
 
-      {open && (
-        <Modal title={open.externalReference ?? open.id} onClose={() => setOpen(null)} wide>
-          <div className="db-detail">
-            <div className="db-detail-grid">
-              <div>
-                <span>Status</span>
-                <Chip tone={TONE[open.status]}>{LABEL[open.status]}</Chip>
-              </div>
-              <div>
-                <span>Driver</span>
-                <strong>{open.driver ?? 'Not assigned yet'}</strong>
-              </div>
-              <div>
-                <span>Customer</span>
-                <strong>{open.customer ?? '—'}</strong>
-              </div>
-              <div>
-                <span>Items</span>
-                <strong>{open.items ?? '—'}</strong>
-              </div>
-              <div>
-                <span>Booked with key</span>
-                <strong>{open.keyName ?? '—'}</strong>
-              </div>
-              <div>
-                <span>Vehicle</span>
-                <strong>{open.vehicle ?? '—'}</strong>
-              </div>
-              <div>
-                <span>Pickup</span>
-                <strong>{open.pickup}</strong>
-              </div>
-              <div>
-                <span>Drop-off</span>
-                <strong>{open.dropoff}</strong>
-              </div>
-              <div>
-                <span>Total</span>
-                <strong>{money(open.total)}</strong>
-              </div>
-              <div>
-                <span>Aerrand ID</span>
-                <code>{open.id}</code>
-              </div>
-            </div>
-            <h3 className="db-h3">Timeline</h3>
-            <ol className="db-timeline">
-              {open.timeline.map((t, i) => (
-                <li key={`${t.status}-${i}`}>
-                  <strong>{LABEL[t.status] ?? t.status}</strong>
-                  <span className="db-muted">{clock(t.at)}</span>
-                </li>
-              ))}
-            </ol>
-          </div>
-        </Modal>
-      )}
+      {open && <DeliveryDetail delivery={open} onSimulate={() => simulate(open)} onClose={() => setOpenId(null)} />}
     </>
+  );
+}
+
+function DeliveryDetail({ delivery: a, onSimulate, onClose }: { delivery: Aerrand; onSimulate: () => void; onClose: () => void }) {
+  return (
+    <Modal title={a.reference ?? `Delivery ${a.id.slice(0, 8)}`} onClose={onClose} wide>
+      <div className="db-detail">
+        <div className="db-detail-grid">
+          <div>
+            <span>Status</span>
+            <Chip tone={statusTone(a.status)}>{statusLabel(a.status)}</Chip>
+          </div>
+          <div>
+            <span>Driver and vehicle</span>
+            <strong>{a.driver ? `${a.driver.name} · ${a.driver.vehicleModel} (${a.driver.vehicleType}), ${a.driver.plate}` : 'Not assigned yet'}</strong>
+          </div>
+          <div>
+            <span>Pickup</span>
+            <strong>{a.pickup}</strong>
+          </div>
+          <div>
+            <span>Drop-off</span>
+            <strong>{a.dropoff}</strong>
+          </div>
+          <div>
+            <span>Items</span>
+            <strong>{a.items ?? '—'}</strong>
+          </div>
+          <div>
+            <span>Price</span>
+            <strong>
+              {money(a.total)} {a.stops > 1 && <small className="db-muted">({money(a.price)} for this stop)</small>}
+            </strong>
+          </div>
+          <div>
+            <span>Payment</span>
+            <strong>
+              {a.paid ? 'Paid' : 'Not paid yet'} · {a.paymentMethod === 'checkout_link' ? 'payment link' : a.paymentMethod}
+            </strong>
+          </div>
+          <div>
+            <span>Booked with key</span>
+            <code>{a.keyPrefix ? `${a.keyPrefix}…` : '—'}</code>
+          </div>
+        </div>
+
+        {a.testMode && (a.canSimulate || a.simulating) && (
+          <div className="db-callout">
+            {a.simulating ? (
+              <>A test driver is delivering this order. The status updates every few seconds.</>
+            ) : (
+              <>
+                This is a test delivery, so no real driver will come.{' '}
+                <button type="button" className="db-btn db-btn--primary db-btn--sm" onClick={onSimulate}>
+                  Simulate delivery
+                </button>
+              </>
+            )}
+          </div>
+        )}
+
+        <h3 className="db-h3">Timeline</h3>
+        <ol className="db-timeline">
+          {a.timeline.map((t, i) => (
+            <li key={`${t.status}-${i}`}>
+              <strong>{statusLabel(t.status)}</strong>
+              <span className="db-muted">{clock(t.at)}</span>
+            </li>
+          ))}
+        </ol>
+
+        {a.proofPhotoUrl && (
+          <>
+            <h3 className="db-h3">Proof of delivery</h3>
+            <img className="db-proof" src={a.proofPhotoUrl} alt="Proof of delivery photo" />
+          </>
+        )}
+      </div>
+    </Modal>
   );
 }

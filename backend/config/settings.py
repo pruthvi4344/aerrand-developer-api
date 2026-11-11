@@ -1,6 +1,7 @@
 """Django settings for the Aerrand Developer API. Secrets come from backend/.env."""
 
 import os
+import sys
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -122,3 +123,24 @@ WEBHOOK_SECRET_ENCRYPTION_KEY = env("WEBHOOK_SECRET_ENCRYPTION_KEY", "")
 REDIS_URL = env("REDIS_URL", "")
 # Where the customer tracking page lives (used for tracking.public_url).
 AERRAND_BUSINESS_WEB_URL = env("AERRAND_BUSINESS_WEB_URL", "https://business.aerrand.com")
+
+# True while `python manage.py test` runs. Tests then run background work right away,
+# never call the internet, and don't wait between simulation steps.
+TESTING = "test" in sys.argv
+
+# Background work (driver simulation, webhook sending) runs in a thread, except in tests.
+BACKGROUND_TASKS_INLINE = TESTING
+
+# Driver simulation (POST /v1/errands/{id}/simulate): seconds between steps.
+SIMULATION_STEP_SECONDS = 0 if TESTING else float(env("SIMULATION_STEP_SECONDS", "4"))
+
+# Quotes use real driving distance from OSRM. Off in tests (no internet), and you can switch it off.
+ROAD_DISTANCE_ENABLED = not TESTING and env("ROAD_DISTANCE_ENABLED", "true").lower() == "true"
+OSRM_URL = env("OSRM_URL", "https://router.project-osrm.org")
+
+# Showcase page (/showcase) with its own demo business and test key. Those only exist while this
+# is on. It defaults to on when DEBUG is on; set DEMO_MODE=true on a live server to demo there.
+DEMO_MODE = env("DEMO_MODE", "true" if DEBUG else "false").lower() == "true"
+# The showcase's demo business. Its data is deleted by "Reset demo", and its API key is refused when DEMO_MODE is off.
+SHOWCASE_EMAIL = "showcase-demo@aerrand.dev"
+SHOWCASE_SIMULATION_STEP_SECONDS = 0 if TESTING else 2

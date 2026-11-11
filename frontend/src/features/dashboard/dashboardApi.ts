@@ -1,11 +1,12 @@
 // Dashboard data layer.
 //
-// API keys, API logs and aerrands call the real backend. Everything else is still MOCKED with in-memory sample data.
+// API keys call the real backend. Everything else is still MOCKED with in-memory sample data.
 // To connect the backend, replace each body with a call to the endpoint named in its comment
 // (TRD FR-UI-08). Keep the function names and return types so the pages do not change.
 
 import type {
   Aerrand,
+  AppNotification,
   ApiKey,
   ApiLog,
   CreateKeyInput,
@@ -31,29 +32,9 @@ function randomBase62(len: number) {
 
 /* ---------------- Sample data ---------------- */
 
-let endpoints: WebhookEndpoint[] = [
-  {
-    id: 'we_1',
-    url: 'https://acme-store.example/hooks/aerrand',
-    description: 'Order status updates for the storefront',
-    events: ['*'],
-    enabled: true,
-    disabledReason: null,
-    lastDelivery: { at: ago(3), status: 200 },
-    createdAt: ago(60 * 24 * 5),
-  },
-];
 
-const deliveries: Record<string, WebhookDelivery[]> = {
-  we_1: [
-    { id: 'wd_6', eventId: 'evt_9f1c', type: 'aerrand.delivered', status: 200, latencyMs: 73, attempt: 1, at: ago(3), testMode: true },
-    { id: 'wd_5', eventId: 'evt_8e2b', type: 'aerrand.in_transit', status: 200, latencyMs: 66, attempt: 1, at: ago(12), testMode: true },
-    { id: 'wd_4', eventId: 'evt_7d3a', type: 'aerrand.picked_up', status: 200, latencyMs: 70, attempt: 2, at: ago(19), testMode: true },
-    { id: 'wd_3', eventId: 'evt_7d3a', type: 'aerrand.picked_up', status: 503, latencyMs: 1010, attempt: 1, at: ago(20), testMode: true },
-    { id: 'wd_2', eventId: 'evt_6c49', type: 'aerrand.accepted', status: 200, latencyMs: 77, attempt: 1, at: ago(31), testMode: true },
-    { id: 'wd_1', eventId: 'evt_5b58', type: 'aerrand.paid', status: 200, latencyMs: 61, attempt: 1, at: ago(33), testMode: true },
-  ],
-};
+
+
 
 const wallet: Wallet = {
   balance: 489.38,
@@ -125,79 +106,86 @@ export async function confirmPassword(password: string): Promise<void> {
   await backend('/v1/auth/confirm-password/', { method: 'POST', body: JSON.stringify({ password }) });
 }
 
-/* ---------------- Webhooks ---------------- */
+/* ---------------- Webhooks (real) ---------------- */
 
-// GET /custom-user/webhooks/
+// GET /v1/dashboard/webhooks/
 export async function listEndpoints(): Promise<WebhookEndpoint[]> {
-  await wait();
-  return [...endpoints];
+  return backend('/v1/dashboard/webhooks/');
 }
 
-// POST /custom-user/webhooks/   (returns the signing secret once)
+// POST /v1/dashboard/webhooks/   (returns the signing secret once)
 export async function createEndpoint(input: { url: string; description: string; events: WebhookEvent[] | ['*'] }): Promise<{ endpoint: WebhookEndpoint; secret: string }> {
-  await wait(700);
-  if (!/^https:\/\//i.test(input.url)) throw new Error('Webhook URLs must start with https://');
-  if (endpoints.length >= 5) throw new Error('You can add up to 5 endpoints.');
-  const endpoint: WebhookEndpoint = {
-    id: uid('we'),
-    url: input.url.trim(),
-    description: input.description.trim(),
-    events: input.events,
-    enabled: true,
-    disabledReason: null,
-    lastDelivery: null,
-    createdAt: new Date().toISOString(),
-  };
-  endpoints = [...endpoints, endpoint];
-  deliveries[endpoint.id] = [];
-  return { endpoint, secret: `aer_whsec_${randomBase62(40)}` };
+  return backend('/v1/dashboard/webhooks/', { method: 'POST', body: JSON.stringify(input) });
 }
 
-// PATCH /custom-user/webhooks/<id>/
+// PATCH /v1/dashboard/webhooks/<id>/
 export async function setEndpointEnabled(id: string, enabled: boolean): Promise<void> {
-  await wait(300);
-  endpoints = endpoints.map((e) => (e.id === id ? { ...e, enabled, disabledReason: enabled ? null : 'disabled_by_user' } : e));
+  await backend(`/v1/dashboard/webhooks/${id}/`, { method: 'PATCH', body: JSON.stringify({ enabled }) });
 }
 
-// DELETE /custom-user/webhooks/<id>/
+// DELETE /v1/dashboard/webhooks/<id>/
 export async function deleteEndpoint(id: string): Promise<void> {
-  await wait(300);
-  endpoints = endpoints.filter((e) => e.id !== id);
+  await backend(`/v1/dashboard/webhooks/${id}/`, { method: 'DELETE' });
 }
 
-// POST /custom-user/webhooks/<id>/test/
+// POST /v1/dashboard/webhooks/<id>/test/   (sends a "webhook.test" event right now)
 export async function sendTestEvent(id: string): Promise<WebhookDelivery> {
-  await wait(900);
-  const d: WebhookDelivery = { id: uid('wd'), eventId: uid('evt'), type: 'aerrand.created', status: 200, latencyMs: 68, attempt: 1, at: new Date().toISOString(), testMode: true };
-  deliveries[id] = [d, ...(deliveries[id] ?? [])];
-  endpoints = endpoints.map((e) => (e.id === id ? { ...e, lastDelivery: { at: d.at, status: 200 } } : e));
-  return d;
+  return backend(`/v1/dashboard/webhooks/${id}/test/`, { method: 'POST' });
 }
 
-// GET /custom-user/webhooks/<id>/deliveries/
+// GET /v1/dashboard/webhooks/<id>/deliveries/   (every send attempt, newest first)
 export async function listDeliveries(id: string): Promise<WebhookDelivery[]> {
-  await wait(350);
-  return [...(deliveries[id] ?? [])];
+  return backend(`/v1/dashboard/webhooks/${id}/deliveries/`);
 }
 
-// POST /v1/events/<event_id>/redeliver  (or a dashboard proxy for it)
-export async function redeliver(endpointId: string, delivery: WebhookDelivery): Promise<WebhookDelivery> {
-  await wait(800);
-  const d: WebhookDelivery = { ...delivery, id: uid('wd'), status: 200, latencyMs: 71, attempt: delivery.attempt + 1, at: new Date().toISOString() };
-  deliveries[endpointId] = [d, ...(deliveries[endpointId] ?? [])];
-  return d;
+// POST /v1/dashboard/webhooks/attempts/<attempt_id>/resend/
+export async function redeliver(_endpointId: string, delivery: WebhookDelivery): Promise<WebhookDelivery> {
+  return backend(`/v1/dashboard/webhooks/attempts/${delivery.id}/resend/`, { method: 'POST' });
 }
 
 /* ---------------- Aerrands, logs, wallet ---------------- */
 
-// GET /v1/aerrands/   (real: deliveries booked with this business's API keys, newest first)
+// GET /v1/dashboard/errands/   (real: this business's deliveries, newest first)
 export async function listAerrands(showTest: boolean): Promise<Aerrand[]> {
-  return backend(showTest ? '/v1/aerrands/?test=true' : '/v1/aerrands/');
+  return backend(`/v1/dashboard/errands/?test=${showTest}`);
+}
+
+// POST /v1/dashboard/errands/<id>/simulate/   (test deliveries: a pretend driver delivers it)
+export async function simulateAerrand(id: string): Promise<Aerrand> {
+  return backend(`/v1/dashboard/errands/${id}/simulate/`, { method: 'POST' });
+}
+
+/* ---------------- Notifications (the bell) ---------------- */
+
+// GET /v1/dashboard/notifications/
+export async function listNotifications(showTest: boolean): Promise<{ unread: number; items: AppNotification[] }> {
+  return backend(`/v1/dashboard/notifications/?test=${showTest}`);
+}
+
+// POST /v1/dashboard/notifications/read/   (the bell was opened)
+export async function markNotificationsRead(showTest: boolean): Promise<void> {
+  await backend(`/v1/dashboard/notifications/read/?test=${showTest}`, { method: 'POST' });
+}
+
+export interface LogFilters {
+  errorsOnly?: boolean;
+  keyPrefix?: string; // e.g. "aer_test_7Kc2Qm"
+  day?: string; // "2026-11-10", a day in the viewer's own time zone
 }
 
 // GET /v1/api-logs/   (real: every request made with this business's API keys, last 7 days)
-export async function listLogs(environment: Environment | 'all'): Promise<ApiLog[]> {
-  return backend(environment === 'all' ? '/v1/api-logs/' : `/v1/api-logs/?environment=${environment}`);
+export async function listLogs(environment: Environment | 'all', filters: LogFilters = {}): Promise<ApiLog[]> {
+  const params = new URLSearchParams();
+  if (environment !== 'all') params.set('environment', environment);
+  if (filters.errorsOnly) params.set('errors', 'true');
+  if (filters.keyPrefix) params.set('key', filters.keyPrefix);
+  if (filters.day) {
+    const start = new Date(`${filters.day}T00:00:00`); // midnight, local time
+    const end = new Date(start.getTime() + 86_400_000);
+    params.set('from', start.toISOString());
+    params.set('to', end.toISOString());
+  }
+  return backend(`/v1/api-logs/?${params}`);
 }
 
 // GET wallet for the signed-in business (dashboard wallet endpoint)

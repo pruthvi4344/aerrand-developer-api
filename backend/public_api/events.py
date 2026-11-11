@@ -1,16 +1,16 @@
 """Webhook events (Aerrand API document, section 7e).
 
-The webhook system belongs to a teammate. This file only builds the event; sending it is a TODO.
+emit_event() builds the event, adds the business's dashboard notification, and sends the webhook
+to every endpoint the business registered (webhooks.py signs, sends and retries).
 """
 
-import logging
 import uuid
 
 from django.utils import timezone
 
+from .notifications import notify_for_event
 from .shapes import iso
-
-logger = logging.getLogger(__name__)
+from .webhooks import send_event
 
 EVENT_TYPES = [
     "errand.payment_confirmed",
@@ -25,7 +25,8 @@ EVENT_TYPES = [
 
 
 def emit_event(errand, event_type):
-    """Build the webhook event for this errand and hand it to the webhook system."""
+    """Build the webhook event for this errand, tell the business's dashboard, and send the webhook."""
+    notify_for_event(errand, event_type)
     now = timezone.now()
     driver = None
     if errand.driver:
@@ -34,6 +35,7 @@ def emit_event(errand, event_type):
         "id": f"evt_{uuid.uuid4().hex[:10]}",
         "type": event_type,
         "created_at": iso(now),
+        "test_mode": errand.test_mode,
         "data": {
             "errand_id": str(errand.errand_id),
             "batch_id": str(errand.batch_id) if errand.batch_id else None,
@@ -43,8 +45,5 @@ def emit_event(errand, event_type):
             "occurred_at": iso(now),
         },
     }
-    # TODO (webhooks teammate): there is no webhook module yet. Replace this line with a call to
-    # its send function, e.g. send_webhook(errand.business, event). Sign it as described in 7e:
-    #   Aerrand-Signature: t=<unix>,v1=<hex hmac_sha256 of "t.raw_body">
-    logger.info("Webhook event not sent (no webhook system yet): %s %s", event_type, errand.errand_id)
+    send_event(errand.business, event, errand.test_mode)
     return event
