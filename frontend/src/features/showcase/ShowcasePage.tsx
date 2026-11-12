@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import LiveMap from '../../components/map/LiveMap';
 import { DemoOffError, ShowcaseState, StepResult, getState, resetDemo, runStep } from './showcaseApi';
 import './showcase.css';
 
@@ -6,9 +7,9 @@ import './showcase.css';
 const STEPS = [
   'Business registered and approved',
   'API key created',
+  'Wallet topped up',
   'A customer orders in the demo shop',
-  'Payment',
-  'Driver delivers',
+  'A driver accepts and delivers',
   'Webhook received',
 ];
 
@@ -23,6 +24,14 @@ const STATUS_TEXT: Record<string, string> = {
   arrived_dropoff: 'Driver at the door',
   delivered: 'Delivered',
   cancelled: 'Cancelled',
+};
+
+const OFFER_TEXT: Record<string, string> = {
+  pending: 'Deciding…',
+  accepted: 'Accepted',
+  rejected: 'Rejected, offered to the next driver',
+  expired: 'No answer, offered to the next driver',
+  withdrawn: 'Withdrawn',
 };
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -83,7 +92,16 @@ export default function ShowcasePage() {
     try {
       for (const number of [1, 2, 3, 4, 5]) await doStep(number);
       setActive(5);
-      await waitFor(async () => (await getState()).delivery?.status === 'delivered', 90, 'the driver');
+      // Also stop if nobody accepted (the delivery is then cancelled and refunded).
+      await waitFor(
+        async () => {
+          const status = (await getState()).delivery?.status;
+          if (status === 'cancelled') throw new Error('No driver accepted this delivery, so it was cancelled and refunded. Run the demo again.');
+          return status === 'delivered';
+        },
+        120,
+        'the driver',
+      );
       setActive(6);
       await waitFor(
         async () => {
@@ -194,6 +212,17 @@ export default function ShowcasePage() {
         <aside className="sc-panels">
           <section className="sc-panel">
             <h3>Delivery</h3>
+            {state?.map && (
+              <LiveMap
+                pickup={state.map.pickup}
+                dropoff={state.map.dropoff}
+                routeLine={state.map.routeLine}
+                driver={state.delivery && !['delivered', 'cancelled'].includes(state.delivery.status) ? state.delivery.driver_location : null}
+                vehicleType={state.delivery?.driver?.vehicle_type}
+                height={240}
+                label="Where the demo delivery is"
+              />
+            )}
             {state?.delivery ? (
               <>
                 <p className="sc-big">{STATUS_TEXT[state.delivery.status] ?? state.delivery.status}</p>
@@ -214,6 +243,28 @@ export default function ShowcasePage() {
               </>
             ) : (
               <p className="sc-muted">No delivery yet. Click “Run demo”.</p>
+            )}
+          </section>
+
+          <section className="sc-panel">
+            <h3>Wallet and drivers</h3>
+            <p className="sc-big">{state?.walletBalance != null ? `$${state.walletBalance.toFixed(2)}` : '—'}</p>
+            <p className="sc-muted">The demo business's test wallet. The delivery is paid from it when it's booked.</p>
+            {state?.driverOffers.length ? (
+              <ul className="sc-list">
+                {state.driverOffers.map((o, i) => (
+                  <li key={i}>
+                    <strong>
+                      Offered to {o.driver} ({o.vehicle})
+                    </strong>
+                    <span className={o.status === 'accepted' ? 'sc-ok' : 'sc-muted'}>
+                      {OFFER_TEXT[o.status]} · {time(o.at)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="sc-muted">No driver offers yet.</p>
             )}
           </section>
 

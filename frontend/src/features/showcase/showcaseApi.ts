@@ -21,10 +21,13 @@ export interface StepResult {
 export interface ShowcaseState {
   business: string | null;
   paid: boolean;
+  walletBalance: number | null; // the demo business's test wallet
+  map: { pickup: { lat: number; lng: number }; dropoff: { lat: number; lng: number }; routeLine: [number, number][] } | null;
+  driverOffers: { driver: string; vehicle: string; status: 'pending' | 'accepted' | 'rejected' | 'expired' | 'withdrawn'; at: string }[];
   delivery: {
     status: string;
     driver: { name: string; vehicle_type: string; vehicle_model: string; plate_number: string; rating: number } | null;
-    driver_location: { lat: number; lng: number } | null;
+    driver_location: { lat: number; lng: number; heading?: number } | null;
     timeline: { status: string; state: string; at: string }[];
     proof_of_delivery: { photo_url: string } | null;
   } | null;

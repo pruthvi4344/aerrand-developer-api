@@ -54,7 +54,7 @@ def checkout_url(request, errand):
 
 
 def tracking_links(request, errand):
-    business_site = getattr(settings, "AERRAND_BUSINESS_WEB_URL", "https://business.aerrand.com").rstrip("/")
+    business_site = settings.TRACKING_PAGE_BASE_URL.rstrip("/")  # our customer tracking page (frontend /track/<id>)
     return {
         "self": request.build_absolute_uri(f"/v1/errands/{errand.errand_id}/tracking"),
         "public_url": f"{business_site}/track/{errand.errand_id}",
@@ -199,4 +199,8 @@ def public(errand):
         "driver_lng": str(location["lng"]) if location.get("lng") is not None else None,
         "timeline": errand.timeline,
         "created_at": iso(errand.created_at),
+        # Our additions (not in Aerrand's document), for drawing the map on the tracking page:
+        "route_line": errand.route_line or [],  # the road to this stop, [[lat, lng], ...]
+        "scheduled_at": iso(errand.scheduled_at),
+        "delivered_at": iso(errand.completed_at),
     }

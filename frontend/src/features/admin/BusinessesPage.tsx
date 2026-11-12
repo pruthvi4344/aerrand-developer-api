@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
-import { Chip, EmptyState, ErrorBox, Modal, PageHeader, Skeleton, timeAgo, useLoad, useToast } from '../dashboard/ui';
+import { Link } from 'react-router-dom';
+import { Chip, EmptyState, ErrorBox, Modal, PageHeader, Skeleton, money, timeAgo, useLoad, useToast } from '../dashboard/ui';
 import { AdminBusiness, listBusinesses, setSuspended } from './adminApi';
 
 const STATUS: Record<AdminBusiness['status'], { label: string; tone: 'good' | 'warn' | 'bad' | 'neutral' }> = {
@@ -38,7 +39,7 @@ export default function BusinessesPage() {
 
   return (
     <>
-      <PageHeader title="Businesses" description="Everyone who registered for the Aerrand API. Suspending a business blocks all its API keys right away." />
+      <PageHeader title="Businesses" description="Everyone who registered for the Aerrand API. Click a business for its wallet, deliveries and keys. Suspending a business blocks all its API keys right away." />
 
       <div className="db-toolbar">
         <span className="db-muted">{data ? `${data.length} businesses` : ''}</span>
@@ -65,6 +66,7 @@ export default function BusinessesPage() {
                 <th>Status</th>
                 <th>Active keys</th>
                 <th>Deliveries</th>
+                <th>Wallet</th>
                 <th>Last API use</th>
                 <th>
                   <span className="db-sr">Actions</span>
@@ -75,7 +77,9 @@ export default function BusinessesPage() {
               {rows.map((b) => (
                 <tr key={b.id}>
                   <td data-label="Business">
-                    <strong>{b.business || '—'}</strong>
+                    <Link to={`/admin/businesses/${b.id}`} className="adm-biz-link">
+                      {b.business || '—'}
+                    </Link>
                     <small className="db-sub">
                       {b.name} · {b.email}
                     </small>
@@ -88,6 +92,10 @@ export default function BusinessesPage() {
                   </td>
                   <td data-label="Deliveries" className="db-num">
                     {b.deliveries}
+                  </td>
+                  <td data-label="Wallet" className="db-num">
+                    {money(b.liveBalance)}
+                    <small className="db-sub">test {money(b.testBalance)}</small>
                   </td>
                   <td data-label="Last API use">{timeAgo(b.lastApiUse)}</td>
                   <td className="db-row-actions">

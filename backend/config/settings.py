@@ -112,18 +112,25 @@ API_KEY_HASH_PEPPER = env("API_KEY_HASH_PEPPER", "")
 API_RATE_LIMIT_PER_MINUTE = int(env("API_RATE_LIMIT_PER_MINUTE", "300"))
 WEBHOOK_SECRET_ENCRYPTION_KEY = env("WEBHOOK_SECRET_ENCRYPTION_KEY", "")
 REDIS_URL = env("REDIS_URL", "")
-# Where the customer tracking page lives (used for tracking.public_url).
-AERRAND_BUSINESS_WEB_URL = env("AERRAND_BUSINESS_WEB_URL", "https://business.aerrand.com")
+# Where the customer tracking page lives: tracking.public_url = <this>/track/<errand_id>.
+# It's our frontend's /track page. On the live server, set it to the Netlify site's address.
+TRACKING_PAGE_BASE_URL = env("TRACKING_PAGE_BASE_URL", "http://localhost:5173" if DEBUG else "https://business.aerrand.com")
 
 # True while `python manage.py test` runs. Tests then run background work right away,
 # never call the internet, and don't wait between simulation steps.
 TESTING = "test" in sys.argv
 
-# Background work (driver simulation, webhook sending) runs in a thread, except in tests.
+# Background work (fake drivers, webhook sending) runs in a thread, except in tests.
 BACKGROUND_TASKS_INLINE = TESTING
 
-# Driver simulation (POST /v1/errands/{id}/simulate): seconds between steps.
-SIMULATION_STEP_SECONDS = 0 if TESTING else float(env("SIMULATION_STEP_SECONDS", "4"))
+# Fake drivers (public_api/drivers.py). Paid deliveries are offered to them automatically.
+# Tests switch that off and start it themselves, so a booking doesn't deliver itself mid-test.
+DISPATCH_AUTOMATICALLY = not TESTING
+DRIVER_STEP_SECONDS = 0 if TESTING else float(env("DRIVER_STEP_SECONDS", "4"))  # pause between delivery steps
+DRIVER_ANSWER_SECONDS = 0 if TESTING else 3  # how long an automatic driver "thinks" before answering an offer
+DRIVER_OFFER_TIMEOUT_SECONDS = 0 if TESTING else 45  # a manual driver's offer expires (counts as a reject) after this
+# This server's own address, for links made outside a request (the fake driver's proof-of-delivery photo).
+API_BASE_URL = env("API_BASE_URL", f"https://{RENDER_HOST}" if RENDER_HOST else "http://127.0.0.1:8000")
 
 # Quotes use real driving distance from OSRM. Off in tests (no internet), and you can switch it off.
 ROAD_DISTANCE_ENABLED = not TESTING and env("ROAD_DISTANCE_ENABLED", "true").lower() == "true"
@@ -134,4 +141,3 @@ OSRM_URL = env("OSRM_URL", "https://router.project-osrm.org")
 DEMO_MODE = env("DEMO_MODE", "true" if DEBUG else "false").lower() == "true"
 # The showcase's demo business. Its data is deleted by "Reset demo", and its API key is refused when DEMO_MODE is off.
 SHOWCASE_EMAIL = "showcase-demo@aerrand.dev"
-SHOWCASE_SIMULATION_STEP_SECONDS = 0 if TESTING else 2

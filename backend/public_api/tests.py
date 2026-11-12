@@ -11,7 +11,9 @@ from accounts.models import AerrandUser
 from developer.models import SCOPES
 from developer.views import create_api_key
 
-from .models import Errand, Quote, WebhookAttempt
+from .drivers import FLEET, launch
+from .models import Driver, DriverOffer, Errand, Quote, WalletTransaction, WebhookAttempt
+from .wallet import balance_cents, get_wallet
 
 User = get_user_model()
 
@@ -24,6 +26,13 @@ def make_business(email, approval="approved"):
     user = User.objects.create_user(username=email, email=email, password="pass-12345")
     AerrandUser.objects.create(user=user, full_name="Test", email=email, business_name="Acme", approval_status=approval)
     return user
+
+
+def fund(user, environment, cents):
+    """Put fake money in a wallet (tests skip the top-up page)."""
+    wallet = get_wallet(user, environment)
+    wallet.balance_cents = cents
+    wallet.save()
 
 
 def make_key(user, environment="test", scopes=None, name="Server"):
@@ -46,6 +55,7 @@ def booking(quote_id, dropoff=DROPOFF, pickup=PICKUP, **extra):
 class PublicApiTestCase(APITestCase):
     def setUp(self):
         self.business = make_business("acme@test.dev")
+        fund(self.business, "test", 50000)  # $500 of test money: bookings are paid from the wallet by default
         self.key = make_key(self.business)
         self.use(self.key)
 
@@ -62,6 +72,12 @@ class PublicApiTestCase(APITestCase):
         response = self.client.post("/v1/errands", booking(self.quote()), format="json", **headers)
         self.assertEqual(response.status_code, 201, response.data)
         return response.data
+
+    def deliver(self, errand_id, accept=True):
+        """Run the fake-driver job right away. Drivers accept (or, with accept=False, reject) every offer."""
+        with patch("public_api.drivers.random.randint", return_value=1 if accept else 100):
+            launch(Errand.objects.get(errand_id=errand_id))
+        return Errand.objects.get(errand_id=errand_id)
 
 
 class KeyCheckTests(PublicApiTestCase):
@@ -108,8 +124,8 @@ class DataRuleTests(PublicApiTestCase):
 
     def test_test_key_cannot_see_live_errand(self):
         self.use(make_key(self.business, environment="live", name="Live"))
-        live = self.create_errand()
-        self.assertEqual(live["status"], "pending_payment")
+        live = self.client.post("/v1/errands", booking(self.quote(), payment={"method": "invoice"}), format="json").data
+        self.assertEqual(live["status"], "pending_payment")  # live invoice: waits for an admin to mark it paid
         self.use(self.key)  # test key, same business
         self.assertEqual(self.client.get(f"/v1/errands/{live['errand_id']}").status_code, 404)
 
@@ -169,8 +185,9 @@ class HappyPathTests(PublicApiTestCase):
     def test_quote_create_track_update_cancel(self):
         created = self.create_errand(HTTP_IDEMPOTENCY_KEY="order-1")
         errand_id = created["errand_id"]
-        self.assertEqual(created["status"], "pending")  # test key: paid straight away
+        self.assertEqual(created["status"], "broadcasted")  # paid from the wallet, now looking for a driver
         self.assertEqual(created["payment"]["status"], "paid")
+        self.assertEqual(created["payment"]["method"], "wallet")
         self.assertEqual(len(created["delivery_code"]), 6)
 
         tracking = self.client.get(f"/v1/errands/{errand_id}/tracking")
@@ -390,47 +407,470 @@ class PaymentTests(PublicApiTestCase):
         self.assertEqual(self.client.get("/v1/admin/payments/").data, [])
 
 
-class SimulationTests(PublicApiTestCase):
+class DriverTests(PublicApiTestCase):
     @patch("public_api.lifecycle.emit_event")
-    def test_test_errand_is_driven_to_delivered(self, emit):
+    def test_a_driver_accepts_and_delivers(self, emit):
         quote_id = self.client.post("/v1/quotes", {"pickup": PICKUP, "stops": [{**DROPOFF, "parcels": {"medium": 6}}]}, format="json").data["quote_id"]
         errand_id = self.client.post("/v1/errands", booking(quote_id), format="json").data["errand_id"]
+        emit.reset_mock()
 
-        response = self.client.post(f"/v1/errands/{errand_id}/simulate")
-        self.assertEqual(response.status_code, 202)
-
-        errand = Errand.objects.get(errand_id=errand_id)  # steps ran right away (tests run background work inline)
+        errand = self.deliver(errand_id)  # runs right away in tests
         self.assertEqual(errand.status, "delivered")
         self.assertEqual(
             [t["status"] for t in errand.timeline][-6:],
             ["accepted", "arrived", "picked_up", "in_transit", "arrived_dropoff", "delivered"],
         )
-        self.assertEqual(errand.driver["vehicle_type"], "car")  # matches the booked vehicle
-        self.assertTrue(errand.driver["plate_number"])
+        self.assertEqual(errand.driver["vehicle_type"], "car")  # 6 medium parcels need a car; cars are offered first
+        self.assertEqual(errand.driver["id"], errand.driver_id)
         self.assertEqual(errand.driver_location["lat"], float(DROPOFF["lat"]))
         self.assertIn("/v1/proof-photos/test-delivery.svg", errand.proof_of_delivery["photo_url"])
-        self.assertFalse(errand.simulating)
+        self.assertFalse(errand.dispatching)
         events = [call.args[1] for call in emit.call_args_list]
-        self.assertEqual(
-            events,
-            ["errand.accepted", "errand.arrived_pickup", "errand.in_transit", "errand.arrived_dropoff", "errand.delivered"],
-        )
+        self.assertEqual(events, ["errand.accepted", "errand.arrived_pickup", "errand.in_transit", "errand.arrived_dropoff", "errand.delivered"])
 
-    def test_live_key_cannot_simulate(self):
-        self.use(make_key(self.business, environment="live", name="Live"))
-        response = self.client.post(f"/v1/errands/{self.create_errand()['errand_id']}/simulate")
-        self.assertEqual(response.status_code, 403)
-        self.assertEqual(response.data["error"]["code"], "test_key_required")
+        driver = Driver.objects.get(driver_id=errand.driver_id)
+        self.assertEqual(driver.current_job, "")  # free again
+        self.assertEqual(driver.total_deliveries, next(d["total_deliveries"] for d in FLEET if d["name"] == driver.name) + 1)
+        offer = DriverOffer.objects.get()
+        self.assertEqual((offer.status, offer.answered_by, offer.driver_id), ("accepted", "driver", driver.pk))
 
-    def test_unpaid_errand_cannot_be_simulated(self):
-        quote_id = self.quote()
-        booked = self.client.post("/v1/errands", booking(quote_id, payment={"method": "checkout_link"}), format="json").data
-        response = self.client.post(f"/v1/errands/{booked['errand_id']}/simulate")
-        self.assertEqual(response.status_code, 409)
+    def test_a_rejected_offer_goes_to_the_next_driver(self):
+        errand_id = self.create_errand()["errand_id"]
+        with patch("public_api.drivers.random.randint", side_effect=[100, 1]):  # first driver says no, second says yes
+            launch(Errand.objects.get(errand_id=errand_id))
+        offers = list(DriverOffer.objects.order_by("created_at"))
+        self.assertEqual([o.status for o in offers], ["rejected", "accepted"])
+        self.assertNotEqual(offers[0].driver_id, offers[1].driver_id)
+        self.assertEqual(Errand.objects.get(errand_id=errand_id).status, "delivered")
+
+    def test_nobody_accepts_so_it_is_cancelled_and_refunded(self):
+        errand_id = self.create_errand()["errand_id"]
+        self.assertLess(balance_cents(self.business, "test"), 50000)
+        errand = self.deliver(errand_id, accept=False)
+        self.assertEqual(errand.status, "cancelled")
+        self.assertEqual(errand.cancellation["reason"], "No driver accepted this delivery")
+        self.assertEqual(errand.cancellation["cancelled_by"], "aerrand")
+        self.assertEqual(balance_cents(self.business, "test"), 50000)  # money back
+        self.assertEqual(DriverOffer.objects.filter(status="rejected").count(), DriverOffer.objects.count())
+        self.assertEqual(Driver.objects.exclude(current_job="").count(), 0)
+
+    def test_manual_drivers_wait_for_an_admin_and_then_expire(self):
+        from .drivers import ensure_fleet
+
+        errand_id = self.create_errand()["errand_id"]
+        ensure_fleet()
+        Driver.objects.update(auto_answer=False)
+        errand = self.deliver(errand_id)  # nobody answers; in tests an offer expires at once
+        self.assertEqual(errand.status, "cancelled")
+        self.assertTrue(all(o.status == "expired" and o.answered_by == "timeout" for o in DriverOffer.objects.all()))
+
+    def test_only_free_online_drivers_with_a_big_enough_vehicle_get_offers(self):
+        from .drivers import candidates, ensure_fleet
+
+        ensure_fleet()
+        errand = Errand.objects.get(errand_id=self.create_errand()["errand_id"])
+        errand.vehicle_type = "van"
+        self.assertEqual([d.vehicle_type for d in candidates(errand, set())], ["van", "truck"])
+        Driver.objects.filter(vehicle_type="van").update(online=False)
+        Driver.objects.filter(vehicle_type="truck").update(current_job="someone-else")
+        self.assertEqual(candidates(errand, set()), [])
+
+    def test_a_route_is_one_job_for_one_driver(self):
+        second = {"lat": "42.2789", "lng": "-82.9912"}
+        quote = self.client.post("/v1/quotes", {"pickup": PICKUP, "stops": [{**DROPOFF, "parcels": {"small": 1}}, {**second, "parcels": {"small": 1}}]}, format="json").data
+        stop = booking("x")["dropoff"]
+        body = {"quote_id": quote["quote_id"], "pickup": booking("x")["pickup"], "dropoffs": [{**stop, **DROPOFF}, {**stop, **second}]}
+        route = self.client.post("/v1/errands", body, format="json").data
+        self.deliver(route["stops"][0]["errand_id"])
+        stops = list(Errand.objects.order_by("batch_index"))
+        self.assertEqual([s.status for s in stops], ["delivered", "delivered"])
+        self.assertEqual(stops[0].driver_id, stops[1].driver_id)
+        self.assertEqual(DriverOffer.objects.count(), 1)
+
+    def test_a_stopped_job_carries_on(self):
+        from . import drivers
+
+        errand_id = self.create_errand()["errand_id"]
+        drivers._last_check["at"] = None
+        with override_settings(DISPATCH_AUTOMATICALLY=True), patch("public_api.drivers.random.randint", return_value=1):
+            drivers.check_jobs()  # no heartbeat, as after a server restart
+        self.assertEqual(Errand.objects.get(errand_id=errand_id).status, "delivered")
+
+    def test_unpaid_errand_is_not_offered(self):
+        booked = self.client.post("/v1/errands", booking(self.quote(), payment={"method": "checkout_link"}), format="json").data
+        errand = self.deliver(booked["errand_id"])
+        self.assertEqual(errand.status, "pending_payment")
+        self.assertEqual(DriverOffer.objects.count(), 0)
+
+    def test_simulate_endpoint_is_gone(self):
+        errand_id = self.create_errand()["errand_id"]
+        self.assertEqual(self.client.post(f"/v1/errands/{errand_id}/simulate").status_code, 404)
 
     def test_proof_photo_placeholder(self):
         response = self.client.get("/v1/proof-photos/test-delivery.svg")
         self.assertEqual(response["Content-Type"], "image/svg+xml")
+
+
+class AdminDriverTests(PublicApiTestCase):
+    def as_admin(self):
+        from accounts.admin_api import make_admin_token
+        from accounts.models import AerrandAdmin
+
+        admin, _ = AerrandAdmin.objects.get_or_create(username="ops", defaults={"password": "admin-pass-123"})
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {make_admin_token(admin)}")
+
+    def test_drivers_page_and_answering_an_offer(self):
+        self.as_admin()
+        listing = self.client.get("/v1/admin/drivers/").data
+        self.assertEqual(len(listing["drivers"]), 6)
+        self.assertEqual({d["state"] for d in listing["drivers"]}, {"available"})
+
+        sam = Driver.objects.get(driver_id="drv_001")
+        offer = DriverOffer.objects.create(
+            driver=sam, job="job-1", errand_ids=["e1"], summary={"reference": "SHOP-1"}, expires_at=timezone.now() + timedelta(minutes=1)
+        )
+        listing = self.client.get("/v1/admin/drivers/").data
+        self.assertEqual([o["reference"] for o in listing["pendingOffers"]], ["SHOP-1"])
+        self.assertEqual(listing["drivers"][0]["state"], "offered")
+
+        accepted = self.client.post(f"/v1/admin/driver-offers/{offer.pk}/accept/")
+        self.assertEqual(accepted.data["status"], "accepted")
+        self.assertEqual(accepted.data["answeredBy"], "admin:ops")
+        self.assertEqual(self.client.post(f"/v1/admin/driver-offers/{offer.pk}/reject/").status_code, 409)
+
+    def test_switch_a_driver_offline_and_to_manual(self):
+        self.as_admin()
+        self.client.get("/v1/admin/drivers/")
+        row = self.client.patch("/v1/admin/drivers/drv_002/", {"online": False, "autoAnswer": False, "acceptChance": 50}, format="json").data
+        self.assertEqual((row["state"], row["autoAnswer"], row["acceptChance"]), ("offline", False, 50))
+        self.assertEqual(self.client.patch("/v1/admin/drivers/drv_002/", {"acceptChance": 120}, format="json").status_code, 400)
+        self.assertEqual(self.client.patch("/v1/admin/drivers/nobody/", {}, format="json").status_code, 404)
+
+    def test_business_list_shows_wallet_balances(self):
+        self.as_admin()
+        row = next(b for b in self.client.get("/v1/admin/businesses/").data if b["email"] == "acme@test.dev")
+        self.assertEqual((row["testBalance"], row["liveBalance"]), (500, 0))
+
+
+class WalletTests(PublicApiTestCase):
+    def as_dashboard(self):
+        from accounts.tokens import make_token
+
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {make_token(self.business)}")
+
+    def test_booking_is_paid_from_the_wallet(self):
+        created = self.create_errand()
+        price = Errand.objects.get(errand_id=created["errand_id"]).charge_total_cents
+        self.assertEqual(balance_cents(self.business, "test"), 50000 - price)
+        charge = WalletTransaction.objects.get(kind="charge")
+        self.assertEqual(charge.amount_cents, -price)
+        self.assertEqual(charge.errand_ids, [created["errand_id"]])
+        self.assertEqual(created["payment"]["reference"], charge.transaction_id)
+
+        wallet = self.client.get("/v1/wallet").data
+        self.assertEqual(wallet["environment"], "test")
+        self.assertEqual(wallet["balance_cents"], 50000 - price)
+        self.assertEqual(wallet["transactions"][0]["type"], "charge")
+
+    def test_not_enough_money_is_402_and_nothing_is_booked(self):
+        self.use(make_key(self.business, environment="live", name="Live"))  # the live wallet is empty
+        quote_id = self.quote()
+        refused = self.client.post("/v1/errands", booking(quote_id), format="json")
+        self.assertEqual(refused.status_code, 402)
+        self.assertEqual(refused.data["error"]["code"], "insufficient_funds")
+        self.assertEqual(refused.data["error"]["details"]["balance"], 0)
+        self.assertEqual(Errand.objects.count(), 0)
+        self.assertTrue(self.business.notifications.filter(kind="wallet_empty").exists())
+
+        fund(self.business, "live", 10000)  # after a top-up, the same quote still works
+        self.assertEqual(self.client.post("/v1/errands", booking(quote_id), format="json").status_code, 201)
+        self.assertEqual(balance_cents(self.business, "test"), 50000)  # test money untouched
+
+    def test_cannot_spend_more_than_the_balance(self):
+        self.create_errand()
+        price = -WalletTransaction.objects.get().amount_cents
+        fund(self.business, "test", price + price // 2)  # enough for one more booking, not two
+        self.create_errand()
+        second = self.client.post("/v1/errands", booking(self.quote()), format="json")
+        self.assertEqual(second.status_code, 402)
+        self.assertEqual(balance_cents(self.business, "test"), price // 2)
+
+    def test_cancel_refunds_once(self):
+        errand_id = self.create_errand()["errand_id"]
+        self.client.post(f"/v1/errands/{errand_id}/cancel", {"reason": "Customer changed mind"}, format="json")
+        self.assertEqual(balance_cents(self.business, "test"), 50000)
+        refund = WalletTransaction.objects.get(kind="refund")
+        self.assertEqual(refund.errand_ids, [errand_id])
+        self.assertEqual(self.client.post(f"/v1/errands/{errand_id}/cancel", format="json").status_code, 409)
+        self.assertEqual(WalletTransaction.objects.filter(kind="refund").count(), 1)
+        self.assertTrue(Errand.objects.get(errand_id=errand_id).wallet_refunded)
+
+    def test_cancelling_one_stop_of_a_route_refunds_its_share(self):
+        second = {"lat": "42.2789", "lng": "-82.9912"}
+        quote = self.client.post("/v1/quotes", {"pickup": PICKUP, "stops": [{**DROPOFF, "parcels": {"small": 1}}, {**second, "parcels": {"small": 1}}]}, format="json").data
+        stop = booking("x")["dropoff"]
+        body = {"quote_id": quote["quote_id"], "pickup": booking("x")["pickup"], "dropoffs": [{**stop, **DROPOFF}, {**stop, **second}]}
+        route = self.client.post("/v1/errands", body, format="json").data
+        self.assertEqual(WalletTransaction.objects.get(kind="charge").amount_cents, -quote["amount_cents"])
+        first = Errand.objects.get(errand_id=route["stops"][0]["errand_id"])
+        self.client.post(f"/v1/errands/{first.errand_id}/cancel", format="json")
+        self.assertEqual(balance_cents(self.business, "test"), 50000 - quote["amount_cents"] + first.price_cents)
+
+    def test_other_payment_methods_do_not_touch_the_wallet(self):
+        booked = self.client.post("/v1/errands", booking(self.quote(), payment={"method": "checkout_link"}), format="json").data
+        self.client.post(f"/v1/errands/{booked['errand_id']}/cancel", format="json")
+        self.assertEqual(balance_cents(self.business, "test"), 50000)
+        self.assertFalse(WalletTransaction.objects.exists())
+
+    def test_same_idempotency_key_charges_once(self):
+        quote_id = self.quote()
+        self.client.post("/v1/errands", booking(quote_id), format="json", HTTP_IDEMPOTENCY_KEY="order-9")
+        self.client.post("/v1/errands", booking(quote_id), format="json", HTTP_IDEMPOTENCY_KEY="order-9")
+        self.assertEqual(WalletTransaction.objects.filter(kind="charge").count(), 1)
+
+    def test_reading_the_wallet_needs_its_permission(self):
+        self.use(make_key(self.business, scopes=["quotes:read"], name="Quotes only"))
+        self.assertEqual(self.client.get("/v1/wallet").status_code, 403)
+
+    def test_top_up_on_the_test_payment_page(self):
+        self.as_dashboard()
+        self.assertEqual(self.client.post("/v1/dashboard/wallet/top-up/", {"amount": 5, "environment": "live"}, format="json").status_code, 400)
+        self.assertEqual(self.client.post("/v1/dashboard/wallet/top-up/", {"amount": 50, "environment": "prod"}, format="json").status_code, 400)
+        link = self.client.post("/v1/dashboard/wallet/top-up/", {"amount": 50, "environment": "live"}, format="json").data["checkoutUrl"]
+
+        page = self.client.get(link)
+        self.assertContains(page, "TEST PAYMENT")
+        self.client.post(link, {"action": "pay"})
+        self.client.post(link, {"action": "pay"})  # paying twice adds nothing
+        self.assertEqual(balance_cents(self.business, "live"), 5000)
+        self.assertEqual(WalletTransaction.objects.filter(kind="topup").count(), 1)
+
+        wallet = self.client.get("/v1/dashboard/wallet/?test=false").data
+        self.assertEqual((wallet["live"]["balance"], wallet["test"]["balance"]), (50, 500))
+        self.assertEqual([t["type"] for t in wallet["transactions"]], ["topup"])
+        self.assertEqual(self.client.get("/v1/test-payments/top-up/not-a-real-token/").status_code, 404)
+
+
+class AdminTestCase(PublicApiTestCase):
+    def as_admin(self):
+        from accounts.admin_api import make_admin_token
+        from accounts.models import AerrandAdmin
+
+        admin, _ = AerrandAdmin.objects.get_or_create(username="ops", defaults={"password": "admin-pass-123"})
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {make_admin_token(admin)}")
+
+
+class ScheduledDeliveryTests(PublicApiTestCase):
+    def book_for(self, when):
+        body = booking(self.quote(), scheduled_at=when.strftime("%Y-%m-%dT%H:%M:%SZ"))
+        response = self.client.post("/v1/errands", body, format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+        return Errand.objects.get(errand_id=response.data["errand_id"])
+
+    def test_waits_until_15_minutes_before_its_time(self):
+        from . import drivers
+
+        errand = self.book_for(timezone.now() + timedelta(hours=3))
+        self.assertEqual(errand.status, "pending")  # paid, waiting for its time
+        self.assertTrue(errand.payment_status)
+        drivers.release_scheduled()
+        self.assertEqual(Errand.objects.get(pk=errand.pk).status, "pending")
+
+        Errand.objects.filter(pk=errand.pk).update(scheduled_at=timezone.now() + timedelta(minutes=10))
+        drivers.release_scheduled()
+        self.assertEqual(Errand.objects.get(pk=errand.pk).status, "broadcasted")
+
+    def test_scheduled_soon_goes_to_drivers_now(self):
+        errand = self.book_for(timezone.now() + timedelta(minutes=5))
+        self.assertEqual(errand.status, "broadcasted")
+
+    def test_cancelling_a_scheduled_delivery_refunds_it(self):
+        errand = self.book_for(timezone.now() + timedelta(days=1))
+        self.client.post(f"/v1/errands/{errand.errand_id}/cancel", format="json")
+        self.assertEqual(balance_cents(self.business, "test"), 50000)
+
+
+class MapDataTests(PublicApiTestCase):
+    def test_route_line_and_driver_position_for_the_maps(self):
+        errand_id = self.create_errand()["errand_id"]
+        self.deliver(errand_id)
+        public = self.client.get(f"/v1/errands/{errand_id}/public").data["data"]
+        self.assertGreaterEqual(len(public["route_line"]), 2)
+        self.assertEqual(public["route_line"][0], [float(PICKUP["lat"]), float(PICKUP["lng"])])
+        self.assertEqual(public["route_line"][-1], [float(DROPOFF["lat"]), float(DROPOFF["lng"])])
+        self.assertIsNotNone(public["delivered_at"])
+        self.assertNotIn("delivery_code", public)
+
+    def test_public_url_points_to_the_tracking_page(self):
+        created = self.create_errand()
+        self.assertTrue(created["tracking"]["public_url"].endswith(f"/track/{created['errand_id']}"))
+
+    def test_point_along_a_path(self):
+        from .routing import point_along
+
+        lat, lng, heading = point_along([[42.0, -83.0], [42.0, -82.0]], 0.5)
+        self.assertAlmostEqual(lng, -82.5, places=3)
+        self.assertAlmostEqual(heading, 90, delta=1)
+
+
+class DriverAppTests(AdminTestCase):
+    def test_take_over_accept_and_drive_step_by_step(self):
+        from .drivers import ensure_fleet
+
+        errand_id = self.create_errand()["errand_id"]
+        ensure_fleet()
+        Driver.objects.exclude(driver_id="drv_003").update(online=False)  # only Marcus (scooter) is free
+        self.as_admin()
+        state = self.client.post("/v1/admin/driver-app/drv_003/take-over/", {"on": True}, format="json").data
+        self.assertTrue(state["driver"]["takenOver"])
+
+        # The offer waits for the app. Answer it first (tests run the job inline, so accept up front).
+        with patch("public_api.drivers.wait_for_answer", return_value="accepted"):
+            launch(Errand.objects.get(errand_id=errand_id))
+        errand = Errand.objects.get(errand_id=errand_id)
+        self.assertEqual(errand.status, "accepted")  # waiting for taps, not driving by itself
+
+        expected = ["arrived", "picked_up", "in_transit", "arrived_dropoff", "delivered"]
+        labels = []
+        for status in expected:
+            labels.append(self.client.get("/v1/admin/driver-app/drv_003/").data["job"]["nextAction"])
+            response = self.client.post("/v1/admin/driver-app/drv_003/next/")
+            self.assertEqual(response.status_code, 200, response.data)
+            self.assertEqual(Errand.objects.get(errand_id=errand_id).status, status)
+        self.assertEqual(labels, ["I'm at the pickup", "Picked up", "Start driving", "I'm at the door", "Delivered"])
+        self.assertIsNone(self.client.get("/v1/admin/driver-app/drv_003/").data["job"])
+        self.assertEqual(Driver.objects.get(driver_id="drv_003").current_job, "")
+        self.assertEqual(self.client.post("/v1/admin/driver-app/drv_003/next/").status_code, 409)
+
+    def test_hand_back_mid_job_carries_on_by_itself(self):
+        from .drivers import ensure_fleet
+
+        errand_id = self.create_errand()["errand_id"]
+        ensure_fleet()
+        Driver.objects.exclude(driver_id="drv_003").update(online=False)
+        self.as_admin()
+        self.client.post("/v1/admin/driver-app/drv_003/take-over/", {"on": True}, format="json")
+        with patch("public_api.drivers.wait_for_answer", return_value="accepted"):
+            launch(Errand.objects.get(errand_id=errand_id))
+        self.client.post("/v1/admin/driver-app/drv_003/next/")  # at the pickup
+        self.client.post("/v1/admin/driver-app/drv_003/take-over/", {"on": False}, format="json")
+        self.assertEqual(Errand.objects.get(errand_id=errand_id).status, "delivered")
+        driver = Driver.objects.get(driver_id="drv_003")
+        self.assertEqual((driver.manual_driving, driver.auto_answer, driver.current_job), (False, True, ""))
+
+    def test_next_needs_a_taken_over_driver(self):
+        self.as_admin()
+        self.assertEqual(len(self.client.get("/v1/admin/driver-app/").data), 6)
+        self.assertEqual(self.client.post("/v1/admin/driver-app/drv_001/next/").status_code, 409)
+
+
+class AdminWalletTests(AdminTestCase):
+    def test_adjust_refund_and_list(self):
+        errand_id = self.create_errand()["errand_id"]
+        price = Errand.objects.get(errand_id=errand_id).charge_total_cents
+        self.as_admin()
+        business_id = str(self.business.pk)
+
+        added = self.client.post("/v1/admin/wallet/adjust/", {"businessId": business_id, "environment": "live", "amount": 25, "reason": "Goodwill credit"}, format="json")
+        self.assertEqual(added.status_code, 201, added.data)
+        self.assertEqual(balance_cents(self.business, "live"), 2500)
+        too_much = self.client.post("/v1/admin/wallet/adjust/", {"businessId": business_id, "environment": "live", "amount": -30, "reason": "Fix"}, format="json")
+        self.assertEqual(too_much.status_code, 409)
+        self.assertEqual(self.client.post("/v1/admin/wallet/adjust/", {"businessId": business_id, "environment": "live", "amount": 5, "reason": ""}, format="json").status_code, 400)
+
+        listing = self.client.get(f"/v1/admin/wallet/transactions/?business={business_id}&environment=test").data
+        charge = next(t for t in listing["rows"] if t["type"] == "charge")
+        self.assertTrue(charge["refundable"])
+        refunded = self.client.post(f"/v1/admin/wallet/transactions/{charge['id']}/refund/", {"reason": "Item arrived damaged"}, format="json")
+        self.assertEqual(refunded.status_code, 201, refunded.data)
+        self.assertEqual(balance_cents(self.business, "test"), 50000)
+        self.assertEqual(self.client.post(f"/v1/admin/wallet/transactions/{charge['id']}/refund/", format="json").status_code, 409)
+        self.assertEqual(Errand.objects.get(errand_id=errand_id).status, "broadcasted")  # a refund doesn't cancel
+
+        overview = self.client.get("/v1/admin/wallet/").data
+        totals = overview["totals"]
+        self.assertEqual((totals["charge"], totals["refund"], totals["adjustment"]), (-price / 100, price / 100, 25))
+        self.assertEqual(overview["walletsInUse"], 1)
+        self.assertEqual(len(overview["recent"]), 3)  # the charge, the adjustment and the refund
+
+    def test_business_list_search_filter_sort_and_pages(self):
+        self.create_errand()  # Acme uses its test wallet
+        for i in range(3):
+            make_business(f"shop{i}@test.dev")
+        self.as_admin()
+        first = self.client.get("/v1/admin/wallet/businesses/?page_size=2").data
+        self.assertEqual((first["total"], first["pages"], len(first["rows"])), (4, 2, 2))
+        self.assertEqual(first["rows"][0]["email"], "acme@test.dev")  # most recent activity first
+        self.assertEqual(len(self.client.get("/v1/admin/wallet/businesses/?page_size=2&page=2").data["rows"]), 2)
+        self.assertEqual([r["email"] for r in self.client.get("/v1/admin/wallet/businesses/?filter=active").data["rows"]], ["acme@test.dev"])
+        self.assertEqual(self.client.get("/v1/admin/wallet/businesses/?filter=unused").data["total"], 3)
+        self.assertEqual(self.client.get("/v1/admin/wallet/businesses/?q=SHOP1").data["total"], 1)
+        self.assertEqual(self.client.get("/v1/admin/wallet/businesses/?filter=low").data["total"], 0)
+        fund(self.business, "test", 500)
+        self.assertEqual(self.client.get("/v1/admin/wallet/businesses/?filter=low").data["rows"][0]["email"], "acme@test.dev")
+
+    def test_business_detail_page(self):
+        self.create_errand()
+        self.as_admin()
+        detail = self.client.get(f"/v1/admin/businesses/{self.business.pk}/").data
+        self.assertEqual(detail["email"], "acme@test.dev")
+        self.assertEqual(detail["deliveries"]["total"], 1)
+        self.assertEqual(detail["deliveries"]["inProgress"], 1)
+        self.assertEqual(detail["wallet"]["transactions"], 1)
+        self.assertLess(detail["wallet"]["test"], 500)
+        self.assertEqual(len(detail["keys"]), 1)
+        self.assertEqual(detail["api"]["requests7d"], 2)  # the quote and the booking
+        deliveries = self.client.get(f"/v1/admin/businesses/{self.business.pk}/deliveries/").data
+        self.assertEqual(deliveries["total"], 1)
+        self.assertEqual(deliveries["rows"][0]["paymentMethod"], "wallet")
+        self.assertEqual(self.client.get("/v1/admin/businesses/nobody/").status_code, 404)
+
+    def test_statements_as_pdf(self):
+        self.create_errand()
+        today = timezone.now().date().isoformat()
+        self.as_admin()
+        pdf = self.client.get(f"/v1/admin/wallet/statement/?business={self.business.pk}&environment=test&period=week&start={today}")
+        self.assertEqual(pdf.status_code, 200)
+        self.assertEqual(pdf["Content-Type"], "application/pdf")
+        self.assertTrue(pdf.content.startswith(b"%PDF"))
+        self.assertIn("attachment;", pdf["Content-Disposition"])
+
+        from accounts.tokens import make_token
+
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {make_token(self.business)}")
+        mine = self.client.get(f"/v1/dashboard/wallet/statement/?environment=live&period=month&start={today}")
+        self.assertTrue(mine.content.startswith(b"%PDF"))
+        self.assertEqual(self.client.get("/v1/dashboard/wallet/statement/?period=year").status_code, 400)
+
+    def test_statement_numbers(self):
+        from datetime import date
+
+        from .statements import period_range, statement_data
+
+        self.create_errand()
+        data = statement_data(self.business, "test", "month", timezone.now().date())
+        self.assertEqual(data["opening"], 0)  # the test funding isn't a transaction
+        self.assertEqual(data["closing"], data["rows"][-1].balance_after_cents)
+        self.assertEqual(period_range("week", date(2026, 11, 12)), (date(2026, 11, 9), date(2026, 11, 16)))
+        self.assertEqual(period_range("month", date(2026, 12, 31)), (date(2026, 12, 1), date(2027, 1, 1)))
+
+
+class AdminApiUsageTests(AdminTestCase):
+    def test_usage_by_day_business_and_endpoint(self):
+        errand_id = self.create_errand()["errand_id"]
+        self.client.get(f"/v1/errands/{errand_id}")
+        self.client.get("/v1/errands/00000000-0000-0000-0000-000000000000")  # 404
+        self.as_admin()
+        usage = self.client.get("/v1/admin/api-usage/?days=7").data
+        self.assertEqual(usage["totals"]["requests"], 4)
+        self.assertEqual(usage["totals"]["errors"], 1)
+        self.assertEqual(len(usage["daily"]), 7)
+        self.assertEqual(usage["daily"][-1]["requests"], 4)
+        self.assertEqual(usage["businesses"][0]["requests"], 4)
+        names = [e["endpoint"] for e in usage["endpoints"]]
+        self.assertIn("GET /v1/errands/{id}", names)
+        self.assertEqual(next(e for e in usage["endpoints"] if e["endpoint"] == "GET /v1/errands/{id}")["requests"], 2)
+        self.assertEqual(usage["errorCodes"][0]["code"], "errand_not_found")
 
 
 class DashboardDeliveryTests(PublicApiTestCase):
@@ -449,7 +889,7 @@ class DashboardDeliveryTests(PublicApiTestCase):
         self.assertEqual(rows[0]["id"], errand_id)
         self.assertEqual(rows[0]["items"], "2 x Stoneware mug")
         self.assertTrue(rows[0]["keyPrefix"].startswith("aer_test_"))
-        self.assertTrue(rows[0]["canSimulate"])
+        self.assertEqual(rows[0]["paymentMethod"], "wallet")
         self.assertEqual(self.client.get("/v1/dashboard/errands/?test=false").data, [])  # test data hidden
 
         self.as_dashboard(make_business("other@test.dev"))
@@ -463,8 +903,7 @@ class DashboardDeliveryTests(PublicApiTestCase):
         self.assertEqual(bell["unread"], 1)
         self.assertEqual(bell["items"][0]["title"], "New delivery booked")
 
-        simulated = self.client.post(f"/v1/dashboard/errands/{errand_id}/simulate/")
-        self.assertEqual(simulated.status_code, 202)
+        self.deliver(errand_id)
         titles = [n["title"] for n in self.client.get("/v1/dashboard/notifications/").data["items"]]
         self.assertEqual(titles[0], "Delivered")
         self.assertTrue(titles[1].startswith("Driver ") and "assigned (" in titles[1])
@@ -473,13 +912,14 @@ class DashboardDeliveryTests(PublicApiTestCase):
         self.assertEqual(self.client.get("/v1/dashboard/notifications/").data["unread"], 0)
         self.assertEqual(self.client.get("/v1/dashboard/notifications/?test=false").data["items"], [])
 
-    def test_simulate_twice_is_refused_after_delivery(self):
+    def test_cancelled_delivery_shows_reason_and_refund(self):
         errand_id = self.create_errand()["errand_id"]
+        self.client.post(f"/v1/errands/{errand_id}/cancel", {"reason": "Out of stock"}, format="json")
         self.as_dashboard(self.business)
-        self.client.post(f"/v1/dashboard/errands/{errand_id}/simulate/")
-        again = self.client.post(f"/v1/dashboard/errands/{errand_id}/simulate/")
-        self.assertEqual(again.status_code, 409)
-        self.assertIn("delivered", again.data["detail"])
+        row = self.client.get("/v1/dashboard/errands/").data[0]
+        self.assertEqual((row["status"], row["cancelReason"], row["refunded"]), ("cancelled", "Out of stock", True))
+        titles = [n["title"] for n in self.client.get("/v1/dashboard/notifications/").data["items"]]
+        self.assertTrue(any(t.startswith("Refunded $") for t in titles))
 
 
 def fake_response(status_code):
@@ -509,7 +949,7 @@ class WebhookTests(PublicApiTestCase):
         created = self.add_endpoint()
         self.assertTrue(created["secret"].startswith("aer_whsec_"))
         errand_id = self.create_errand()["errand_id"]
-        self.client.post(f"/v1/errands/{errand_id}/simulate")
+        self.deliver(errand_id)
 
         sent_types = [call.kwargs["headers"]["Aerrand-Event-Type"] for call in post.call_args_list]
         self.assertEqual(sent_types[0], "errand.payment_confirmed")
@@ -523,7 +963,7 @@ class WebhookTests(PublicApiTestCase):
     def test_endpoint_only_gets_the_events_it_asked_for(self, post, _dns):
         self.add_endpoint(events=["errand.delivered"])
         errand_id = self.create_errand()["errand_id"]
-        self.client.post(f"/v1/errands/{errand_id}/simulate")
+        self.deliver(errand_id)
         self.assertEqual([c.kwargs["headers"]["Aerrand-Event-Type"] for c in post.call_args_list], ["errand.delivered"])
 
     @patch("public_api.webhooks.requests.post", return_value=fake_response(500))
@@ -680,7 +1120,9 @@ class ShowcaseTests(APITestCase):
         return response.data
 
     def test_full_demo_then_reset(self):
-        with patch("public_api.webhooks.requests.post", side_effect=self.route_webhooks_to_this_server):
+        with patch("public_api.webhooks.requests.post", side_effect=self.route_webhooks_to_this_server), patch(
+            "public_api.drivers.random.randint", return_value=1  # every driver accepts
+        ):
             for number in range(1, 6):
                 result = self.run_step(number)
                 self.assertTrue(result["done"])

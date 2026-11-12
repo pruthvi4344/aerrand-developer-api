@@ -7,7 +7,7 @@ from decimal import Decimal
 from django.utils import timezone
 from rest_framework.response import Response
 
-from . import lifecycle
+from . import lifecycle, wallet
 from .base import PublicView, get_body, get_own_errand, save_response, saved_response
 from .errors import ApiError, validation_failed
 from .events import emit_event
@@ -15,8 +15,7 @@ from .notifications import notify
 from .models import Errand, Quote
 from .pricing import MAX_STOPS, haversine_km
 from .service_areas import find_area, nearest_area
-from .shapes import full_errand, iso, route, single_errand, tracking
-from .simulation import start_simulation
+from .shapes import full_errand, iso, route, single_errand
 from .vehicles import CARGO_UNITS, fits, recommended_vehicle, too_big_for_every_vehicle
 from .validation import (
     DROPOFF_PREFERENCES,
@@ -84,7 +83,8 @@ def check_create_body(body):
     if not isinstance(payment, dict):
         add(errors, "payment", "Use an object like {\"method\": \"invoice\"}.")
         payment = {}
-    data["payment_method"] = choice(errors, "payment.method", payment.get("method"), PAYMENT_METHODS) or "invoice"
+    # No method = pay from the prepaid wallet.
+    data["payment_method"] = choice(errors, "payment.method", payment.get("method"), PAYMENT_METHODS) or "wallet"
     data["payment_email"] = text(errors, "payment.email", payment.get("email"))
 
     has_single, has_many = body.get("dropoff") is not None, body.get("dropoffs") is not None
@@ -240,26 +240,47 @@ class CreateErrandView(PublicView):
         data["vehicle_type"] = choose_vehicle(data["vehicle_type"], units)
         check_service_area(data)
 
+        paying_by_wallet = data["payment_method"] == "wallet"
+        if paying_by_wallet and wallet.balance_cents(request.business, request.environment) < quote.charge_total_cents:
+            raise wallet.insufficient_funds(wallet.get_wallet(request.business, request.environment), quote.charge_total_cents)
+
         # Mark the quote used. The filter makes sure two requests can't both use it.
         if not Quote.objects.filter(pk=quote.pk, used_at__isnull=True).update(used_at=timezone.now()):
             raise validation_failed({"quote_id": ["This quote was already used for a booking. Get a new quote."]})
 
-        errands = self.create_errands(request, data, quote)
+        charged = None
+        if paying_by_wallet:
+            try:
+                charged = wallet.charge(request.business, request.environment, quote.charge_total_cents, data["reference"])
+            except ApiError:
+                # Another booking spent the money a moment ago. Give the quote back so it can be used after a top-up.
+                Quote.objects.filter(pk=quote.pk).update(used_at=None)
+                raise
+        try:
+            errands = self.create_errands(request, data, quote, charged)
+        except Exception:
+            if charged:
+                wallet.charge_failed_after_all(charged)
+            raise
+        if charged:
+            charged.errand_ids = [str(e.errand_id) for e in errands]
+            charged.save()
+
         notify(errands[0], "booked", stop_count=len(errands))
-        for errand in errands:
-            if errand.payment_status:
-                emit_event(errand, "errand.payment_confirmed")
+        if errands[0].payment_status:
+            lifecycle.broadcast(errands)  # paid: look for a driver
 
         body = single_errand(request, errands[0]) if len(errands) == 1 else route(request, errands)
         response = Response(body, status=201)
         save_response(request, path, response)
         return response
 
-    def create_errands(self, request, data, quote):
+    def create_errands(self, request, data, quote, charged=None):
         test_mode = request.environment == "test"
-        # Test keys skip payment (paid straight away), unless they ask for a checkout link,
-        # so the test payment page can be tried without a live key.
-        paid_now = test_mode and data["payment_method"] != "checkout_link"
+        # Wallet: already paid (charged above). Invoice with a test key: treated as paid, so tests don't
+        # wait for an admin. Checkout link: paid later on the test payment page.
+        paid_now = charged is not None or (test_mode and data["payment_method"] == "invoice")
+        payment_reference = charged.transaction_id if charged else ("test" if paid_now else "")
         checkout_token = secrets.token_urlsafe(24) if data["payment_method"] == "checkout_link" else ""
         stop_count = len(data["stops"])
         batch_id = uuid.uuid4() if stop_count > 1 else None
@@ -281,7 +302,7 @@ class CreateErrandView(PublicView):
                     reference=stop["reference"] or data["reference"],
                     status="pending" if paid_now else "pending_payment",
                     payment_status=paid_now,
-                    payment_reference="test" if paid_now else "",
+                    payment_reference=payment_reference,
                     checkout_token=checkout_token,
                     timeline=booking_timeline(paid_now),
                     delivery_code=new_delivery_code(),
@@ -481,29 +502,3 @@ class AttachTagsView(PublicView):
         errand.tags, sent = attach(errand.tags, tags)
         errand.save()
         return Response({"status": True, "message": "Tags added successfully", "data": sent})
-
-
-# ---------------------------------------------------------------------------
-# POST /v1/errands/{id}/simulate  (test keys only)
-# ---------------------------------------------------------------------------
-
-
-class SimulateErrandView(PublicView):
-    endpoint = "POST /v1/errands/{id}/simulate"
-
-    def post(self, request, errand_id):
-        if request.environment != "test":
-            raise ApiError(403, "test_key_required", "Simulation only works with a test key. Live deliveries get real drivers.")
-        errand = get_own_errand(request, errand_id)
-        # Optional {"step_seconds": 2}: how long the pretend driver waits between steps (0 to 10).
-        body = request.data if isinstance(request.data, dict) else {}
-        step_seconds = number(body["step_seconds"]) if "step_seconds" in body else None
-        if "step_seconds" in body and (step_seconds is None or not 0 <= step_seconds <= 10):
-            raise validation_failed({"step_seconds": ["Use a number of seconds from 0 to 10."]})
-        start_simulation(errand, proof_photo_url(request), float(step_seconds) if step_seconds is not None else None)
-        errand.refresh_from_db()
-        return Response({"status": True, "message": "Simulation started", "data": tracking(errand)}, status=202)
-
-
-def proof_photo_url(request):
-    return request.build_absolute_uri("/v1/proof-photos/test-delivery.svg")

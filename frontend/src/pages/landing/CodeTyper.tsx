@@ -9,7 +9,7 @@ const SAMPLES = {
     "pickup":  { "lat": 42.3149, "lng": -83.0364 },
     "stops":   [{ "lat": 42.3017, "lng": -83.0646,
                   "parcels": { "small": 1 } }],
-    "payment": { "mode": "wallet" }
+    "payment": { "method": "wallet" }
   }'`,
   python: `import requests
 
@@ -20,7 +20,7 @@ aerrand = requests.post(
         "pickup": {"lat": 42.3149, "lng": -83.0364},
         "stops": [{"lat": 42.3017, "lng": -83.0646,
                    "parcels": {"small": 1}}],
-        "payment": {"mode": "wallet"},
+        "payment": {"method": "wallet"},
     },
 ).json()`,
   node: `const res = await fetch("https://api.aerrand.com/v1/aerrands", {
@@ -30,7 +30,7 @@ aerrand = requests.post(
     pickup: { lat: 42.3149, lng: -83.0364 },
     stops: [{ lat: 42.3017, lng: -83.0646,
               parcels: { small: 1 } }],
-    payment: { mode: "wallet" },
+    payment: { method: "wallet" },
   }),
 });`,
 };

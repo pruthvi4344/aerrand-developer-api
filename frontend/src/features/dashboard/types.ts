@@ -104,20 +104,26 @@ export interface Aerrand {
   total: number;
   price: number;
   paid: boolean;
-  paymentMethod: string;
+  paymentMethod: string; // wallet, invoice or checkout_link
+  refunded: boolean; // cancelled and the money went back to the wallet
+  cancelReason: string | null;
   keyPrefix: string | null;
   testMode: boolean;
   driver: { name: string; vehicleType: string; vehicleModel: string; plate: string; rating: number } | null;
   proofPhotoUrl: string | null;
+  scheduledAt: string | null; // a delivery booked for later stays "pending" until 15 minutes before
+  // For the live map
+  pickupPoint: { lat: number; lng: number } | null;
+  dropoffPoint: { lat: number; lng: number } | null;
+  driverLocation: { lat: number; lng: number; heading?: number } | null;
+  routeLine: [number, number][];
   timeline: { status: AerrandStatus; state: string; at: string }[];
-  canSimulate: boolean;
-  simulating: boolean;
   createdAt: string;
 }
 
 export interface AppNotification {
   id: string;
-  kind: 'booked' | 'driver_assigned' | 'delivered' | 'cancelled';
+  kind: 'booked' | 'driver_assigned' | 'delivered' | 'cancelled' | 'refunded' | 'wallet' | 'wallet_empty';
   title: string;
   body: string;
   errandId: string;
@@ -140,15 +146,22 @@ export interface ApiLog {
 
 export interface WalletTransaction {
   id: string;
-  type: 'topup' | 'aerrand_charge' | 'aerrand_refund';
-  amount: number;
+  type: 'topup' | 'charge' | 'refund' | 'adjustment';
+  amount: number; // money in is positive, money out negative
+  balanceAfter: number;
+  reference: string | null; // the business's order number
+  description: string;
+  errandIds: string[];
+  testMode: boolean;
   at: string;
-  reference: string;
 }
 
 export interface Wallet {
-  balance: number;
   currency: 'CAD';
-  pendingTopups: number;
+  live: { balance: number };
+  test: { balance: number };
+  lowBalance: number; // below this the page warns
+  minTopUp: number;
+  maxTopUp: number;
   transactions: WalletTransaction[];
 }

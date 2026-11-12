@@ -13,6 +13,9 @@ cryptography>=43
 phonenumbers>=8.13
 requests>=2.32
 
+# PDF statements (wallet)
+reportlab>=4.2,<5
+
 # Config / server
 python-dotenv>=1.0
 gunicorn>=23

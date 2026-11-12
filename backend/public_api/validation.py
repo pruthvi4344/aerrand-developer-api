@@ -13,7 +13,7 @@ from .vehicles import VEHICLE_TYPES
 
 DROPOFF_PREFERENCES = ["leave_at_door", "meet_at_door", "meet_at_curb"]
 PICKUP_PREFERENCES = ["pickup"]
-PAYMENT_METHODS = ["invoice", "checkout_link"]
+PAYMENT_METHODS = ["wallet", "invoice", "checkout_link"]  # "wallet" is ours (prepaid balance); confirm with Aerrand
 TAGS = ["Marketplace", "Food", "Electronics", "Documents", "Clothing", "Groceries", "Furniture", "Gifts", "Medical", "Fragile"]
 
 

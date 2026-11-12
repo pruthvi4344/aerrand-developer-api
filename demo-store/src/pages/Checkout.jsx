@@ -192,6 +192,12 @@ export default function Checkout({ cart, onQuantity, onPlaced, onSettings }) {
           </label>
 
           <ErrorBox error={error} />
+          {error?.code === "insufficient_funds" && (
+            <p className="muted">
+              The shop pays for delivery from its prepaid Aerrand wallet. Top it up in the Aerrand dashboard (Wallet → Top up), then
+              place the order again.
+            </p>
+          )}
           {error?.code === "not_configured" && (
             <button type="button" className="btn" onClick={onSettings}>
               Open delivery settings
