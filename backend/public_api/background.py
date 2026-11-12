@@ -1,8 +1,8 @@
-"""Runs slow work (driver simulation, sending webhooks) without making the API caller wait.
+"""Runs slow work (fake drivers, sending webhooks) without making the API caller wait.
 
 We use a plain background thread: no extra services to install or run. The catch is that work in
-progress is lost if the server restarts. That's fine for a simulation and for webhooks, because
-failed or unsent webhooks are retried by the scheduled check (see webhooks.py).
+progress is lost if the server restarts. Driver jobs notice and carry on (drivers.check_jobs),
+and failed or unsent webhooks are retried by the scheduled check (see webhooks.py).
 
 In tests (settings.BACKGROUND_TASKS_INLINE) the work runs right away instead, so tests are predictable.
 """

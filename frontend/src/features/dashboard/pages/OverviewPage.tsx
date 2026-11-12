@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
-import { listAerrands, listEndpoints, listKeys, listLogs } from '../dashboardApi';
+import { getWallet, listAerrands, listEndpoints, listKeys, listLogs } from '../dashboardApi';
 import { useDashboard } from '../DashboardLayout';
-import { Chip, HttpStatus, PageHeader, Skeleton, timeAgo, useLoad } from '../ui';
+import { Chip, HttpStatus, PageHeader, Skeleton, money, timeAgo, useLoad } from '../ui';
 
 export default function OverviewPage() {
   const { user, approved, showTest, verificationStatus } = useDashboard();
@@ -12,9 +12,13 @@ export default function OverviewPage() {
     rejected: 'We couldn’t verify you yet. See the note and resubmit.',
   };
   // All real data from the backend. Deliveries follow the "Show test data" switch.
-  const { data } = useLoad(() => Promise.all([listKeys(), listEndpoints(), listAerrands(showTest), listLogs('all')]), [showTest]);
+  const { data } = useLoad(
+    () => Promise.all([listKeys(), listEndpoints(), listAerrands(showTest), listLogs('all'), getWallet(showTest)]),
+    [showTest],
+  );
 
   const [keys, endpoints, aerrands, logs] = data ?? [[], [], [], []];
+  const wallet = data?.[4];
   const activeKeys = keys.filter((k) => k.status === 'active');
   const dayAgo = Date.now() - 86_400_000;
   const requests24 = logs.filter((l) => new Date(l.at).getTime() > dayAgo);
@@ -35,6 +39,12 @@ export default function OverviewPage() {
       to: verificationStatus === 'pending' ? undefined : '/dashboard/verification',
     },
     { done: approved && activeKeys.some((k) => k.environment === 'test'), title: 'Create a test key', text: 'Test keys book pretend deliveries.', to: '/dashboard/api-keys', disabled: !approved },
+    {
+      done: approved && (testBooked || (wallet?.test.balance ?? 0) > 0),
+      title: 'Top up your test wallet',
+      text: 'Bookings are paid from your wallet. Test money is free.',
+      to: '/dashboard/wallet',
+    },
     { done: approved && endpoints.length > 0, title: 'Add a webhook', text: 'So your system hears about every step.', to: '/dashboard/webhooks', disabled: !approved },
     { done: approved && testBooked, title: 'Book a test aerrand', text: 'Quote, then book, using the quickstart.', to: '/dashboard/docs' },
     { done: approved && liveKey, title: 'Go live', text: 'Create a live key and book a real delivery.', to: '/dashboard/api-keys', disabled: !approved },
@@ -97,6 +107,13 @@ export default function OverviewPage() {
               <strong>{activeKeys.length}</strong>
               <small>
                 {activeKeys.filter((k) => k.environment === 'test').length} test · {activeKeys.filter((k) => k.environment === 'live').length} live
+              </small>
+            </div>
+            <div className="db-stat">
+              <span>Wallet</span>
+              <strong>{money(wallet?.live.balance ?? 0)}</strong>
+              <small>
+                <Link to="/dashboard/wallet">{showTest ? `Live · test ${money(wallet?.test.balance ?? 0)}` : 'Live balance'}</Link>
               </small>
             </div>
             <div className="db-stat">

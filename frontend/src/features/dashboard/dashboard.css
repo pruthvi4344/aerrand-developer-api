@@ -221,7 +221,7 @@ body:has(.db) { margin: 0; background: #f8f6ff; }
 .db-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
 .db-tabs { display: inline-flex; gap: 2px; padding: 3px; border-radius: 12px; background: #fff; border: 1px solid var(--line); }
 .db-tabs button { border: 0; background: none; padding: 7px 14px; border-radius: 9px; font: 700 0.85rem var(--sans); color: var(--muted); cursor: pointer; }
-.db-tabs button[aria-selected='true'] { background: var(--lav-100); color: var(--purple-700); }
+.db-tabs button[aria-selected='true'], .db-tabs button[aria-checked='true'] { background: var(--lav-100); color: var(--purple-700); }
 .db-search { flex: 0 1 320px; min-width: 0; }
 
 /* Overview */
@@ -240,7 +240,7 @@ body:has(.db) { margin: 0; background: #f8f6ff; }
 .db-steps li.is-done strong { color: var(--muted); text-decoration: line-through; text-decoration-color: var(--lav-300); }
 .db-steps li.is-locked { opacity: 0.55; }
 
-.db-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+.db-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 14px; }
 .db-stat { display: grid; gap: 2px; padding: 16px 18px; border-radius: 16px; background: #fff; border: 1px solid var(--line); }
 .db-stat span { color: var(--muted); font-size: 0.82rem; font-weight: 600; }
 .db-stat strong { font-size: 1.7rem; font-weight: 800; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
@@ -279,6 +279,9 @@ body:has(.db) { margin: 0; background: #f8f6ff; }
 .db-wallet strong { font-size: clamp(2rem, 4vw, 2.6rem); font-weight: 800; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
 .db-wallet small { opacity: 0.75; }
 .db-wallet img { width: 88px; height: 88px; }
+.db-wallets { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.db-wallet--test { background: #fff; color: var(--ink); border: 1.5px dashed var(--lav-200); }
+.db-callout--warn { background: var(--warn-bg); color: var(--warn); }
 .db-amounts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
 .db-amounts button { height: 48px; border-radius: 12px; border: 1.5px solid var(--lav-200); background: #fff; font: 800 1rem var(--sans); color: var(--ink); cursor: pointer; }
 .db-amounts button.is-on { border-color: var(--purple); background: var(--lav-100); color: var(--purple-700); }
@@ -440,3 +443,59 @@ body:has(.db) { margin: 0; background: #f8f6ff; }
 /* API logs: key and day filters */
 .db-filter select, .db-filter input { height: 42px; }
 .db-filter select { min-width: 180px; }
+
+/* Live map in the delivery detail */
+.db-detail-map { position: relative; margin-bottom: 4px; animation: db-rise 0.45s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.db-map-live {
+  position: absolute; z-index: 600; left: 12px; top: 12px; display: inline-flex; align-items: center; gap: 6px;
+  padding: 5px 11px; border-radius: 99px; background: rgba(255, 255, 255, 0.9); backdrop-filter: blur(8px);
+  font-size: 0.75rem; font-weight: 800; color: var(--good); box-shadow: 0 6px 16px rgba(36, 19, 95, 0.12);
+}
+.db-map-live::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: currentColor; animation: db-beat 1.6s ease-out infinite; }
+.db-map-link {
+  position: absolute; z-index: 600; left: 12px; bottom: 12px; padding: 6px 12px; border-radius: 10px;
+  background: rgba(255, 255, 255, 0.92); backdrop-filter: blur(8px); color: var(--purple-700);
+  font-size: 0.8rem; font-weight: 700; text-decoration: none; box-shadow: 0 6px 16px rgba(36, 19, 95, 0.12);
+  transition: transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.db-map-link:hover { transform: translateY(-1px); }
+@keyframes db-rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+@keyframes db-beat { 0% { box-shadow: 0 0 0 0 rgba(19, 122, 84, 0.5); } 100% { box-shadow: 0 0 0 8px rgba(19, 122, 84, 0); } }
+@media (prefers-reduced-motion: reduce) { .db-detail-map, .db-map-live::before { animation: none; } }
+
+/* ---------------- Motion and polish ---------------- */
+.db-page-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.db-btn { transition: background 0.15s, border-color 0.15s, color 0.15s, transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.2s ease; }
+.db-btn:active:not(:disabled) { transform: scale(0.97); }
+.db-btn--primary:hover:not(:disabled) { box-shadow: 0 8px 20px -6px rgba(106, 61, 240, 0.55); }
+/* Pages arrive with a soft, staggered rise. */
+.db-content > * { animation: db-rise 0.5s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.db-content > *:nth-child(2) { animation-delay: 0.04s; }
+.db-content > *:nth-child(3) { animation-delay: 0.08s; }
+.db-content > *:nth-child(4) { animation-delay: 0.12s; }
+.db-content > *:nth-child(n + 5) { animation-delay: 0.16s; }
+.db-card, .db-stat { transition: box-shadow 0.25s ease, transform 0.25s cubic-bezier(0.22, 1, 0.36, 1); }
+.db-stat:hover { transform: translateY(-2px); box-shadow: 0 14px 30px -18px rgba(36, 19, 95, 0.35); }
+.db-table tbody tr { transition: background 0.15s ease; }
+
+.db-spinner { width: 16px; height: 16px; border-radius: 50%; border: 2.5px solid rgba(255, 255, 255, 0.4); border-top-color: #fff; animation: db-spin 0.7s linear infinite; }
+@keyframes db-spin { to { transform: rotate(360deg); } }
+.db-dl.is-done { background: var(--good); }
+
+/* Statement period picker */
+.db-periods { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.db-periods button {
+  display: grid; gap: 2px; text-align: left; padding: 12px 14px; border-radius: 14px; cursor: pointer;
+  border: 1.5px solid var(--lav-200); background: #fff; font-family: var(--sans); color: var(--ink);
+  transition: border-color 0.15s ease, background 0.15s ease, transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.db-periods button:hover { border-color: var(--lav-300); transform: translateY(-1px); }
+.db-periods button.is-on { border-color: var(--purple); background: var(--lav-100); box-shadow: inset 0 0 0 1px var(--purple); }
+.db-periods strong { font-size: 0.92rem; }
+.db-periods span { font-size: 0.8rem; color: var(--muted); }
+
+@media (prefers-reduced-motion: reduce) {
+  .db-content > *, .db-spinner { animation: none; }
+  .db-btn, .db-card, .db-stat, .db-periods button { transition: none; }
+  .db-btn:active:not(:disabled), .db-stat:hover, .db-periods button:hover { transform: none; }
+}

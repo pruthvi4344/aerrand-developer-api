@@ -7,8 +7,8 @@
 
 Everything answers 404 unless settings.DEMO_MODE is on.
 
-Each step makes the same HTTP requests a real business would (register, create a key, quote,
-book, pay, simulate). They run inside this server through Django's request client, so the
+Each step makes the same HTTP requests a real business would (register, create a key, top up the
+wallet, quote, book). They run inside this server through Django's request client, so the
 request and response shown on the page are the real ones. Secrets in them are masked.
 """
 
@@ -28,7 +28,8 @@ from accounts.models import BusinessVerification
 from accounts.tokens import make_token
 from developer.models import ApiRequestLog
 
-from .models import Errand, Notification, ShowcaseRun, WebhookReceipt
+from . import drivers, wallet
+from .models import DriverOffer, Errand, Notification, ShowcaseRun, WebhookReceipt
 from .shapes import iso, tracking
 from .webhooks import decrypt, encrypt, signature_is_valid
 
@@ -40,9 +41,9 @@ DROPOFF = {"label": "401 Sunset Ave, Windsor, ON", "lat": "42.3044", "lng": "-83
 STEPS = {
     1: ("Business registered and approved", "Riverside Goods signs up, sends its verification details, and an Aerrand admin approves it."),
     2: ("API key created", "The business creates a test API key and tells Aerrand where to send webhooks."),
-    3: ("A customer orders in the demo shop", "The shop asks Aerrand for a delivery price, then books it with the quote. The price comes from Aerrand, not the shop."),
-    4: ("Payment", "The booking came with a payment link. The customer pays on Aerrand's test payment page, so Aerrand starts looking for a driver."),
-    5: ("Driver delivers", "A pretend driver accepts, picks up and delivers the order. Every step updates the delivery and the business's dashboard."),
+    3: ("Wallet topped up", "The business adds $50 of test money to its prepaid wallet on Aerrand's test payment page."),
+    4: ("A customer orders in the demo shop", "The shop asks Aerrand for a delivery price, then books it. The price comes from Aerrand, and it's paid from the wallet straight away."),
+    5: ("A driver accepts and delivers", "Aerrand offers the delivery to one free driver at a time. When one accepts, they pick it up and deliver it. Every step updates the business's dashboard."),
     6: ("Webhook received", "Aerrand told the shop's server about each step. Here's the 'delivered' webhook, with its signature checked."),
 }
 
@@ -173,7 +174,7 @@ def step_2(caller, request):
     created = caller.call(
         "POST",
         "/v1/api-keys/",
-        {"name": "Demo shop server", "environment": "test", "scopes": ["quotes:read", "aerrands:read", "aerrands:write", "aerrands:cancel"]},
+        {"name": "Demo shop server", "environment": "test", "scopes": ["quotes:read", "aerrands:read", "aerrands:write", "aerrands:cancel", "wallet:read"]},
         token=dashboard,
     )
     endpoint = caller.call(
@@ -188,6 +189,13 @@ def step_2(caller, request):
 
 
 def step_3(caller, request):
+    business, run = demo_business(), current_run()
+    top_up = caller.call("POST", "/v1/dashboard/wallet/top-up/", {"amount": 50, "environment": "test"}, token=make_token(business))
+    caller.call("POST", top_up["checkoutUrl"], {"action": "pay"}, form=True)
+    caller.call("GET", "/v1/wallet", token=decrypt(run.key_encrypted))
+
+
+def step_4(caller, request):
     run = current_run()
     key = decrypt(run.key_encrypted)
     quote = caller.call(
@@ -205,30 +213,20 @@ def step_3(caller, request):
             "pickup": {**PICKUP, "contact": {"name": "Riverside Goods", "phone_number": "+15195550137", "preference": "pickup"}},
             "dropoff": {**DROPOFF, "contact": {"name": "Jordan Alvarez", "phone_number": "+15195550188", "preference": "leave_at_door"}},
             "parcel": {"size": "medium", "quantity": 3, "description": "2 x Stoneware mug, 1 x Potted monstera"},
-            "payment": {"method": "checkout_link"},
+            "payment": {"method": "wallet"},
         },
         token=key,
     )
     run.errand_id = booked["errand_id"]
-    run.checkout_url = booked["payment"]["checkout_url"]
     run.save()
-
-
-def step_4(caller, request):
-    run = current_run()
-    path = run.checkout_url.split(request.get_host(), 1)[-1]  # the link's path on this server
-    caller.call("POST", path, {"action": "pay"}, form=True)
-    caller.call("GET", f"/v1/errands/{run.errand_id}", token=decrypt(run.key_encrypted))
+    caller.call("GET", "/v1/wallet", token=key)
 
 
 def step_5(caller, request):
     run = current_run()
-    caller.call(
-        "POST",
-        f"/v1/errands/{run.errand_id}/simulate",
-        {"step_seconds": settings.SHOWCASE_SIMULATION_STEP_SECONDS},
-        token=decrypt(run.key_encrypted),
-    )
+    errand = Errand.objects.get(errand_id=run.errand_id)
+    drivers.launch(errand)  # normally already running (it starts when the booking is paid); this makes sure
+    caller.call("GET", f"/v1/errands/{run.errand_id}/tracking", token=decrypt(run.key_encrypted))
 
 
 STEP_FUNCTIONS = {1: step_1, 2: step_2, 3: step_3, 4: step_4, 5: step_5}
@@ -298,6 +296,20 @@ class StateView(ShowcaseView):
                 "business": business.aerrand_user.business_name if business else None,
                 "delivery": tracking(errand) if errand else None,
                 "paid": errand.payment_status if errand else False,
+                "walletBalance": wallet.balance_cents(business, "test") / 100 if business else None,
+                "map": {
+                    "pickup": {"lat": float(errand.pickup["lat"]), "lng": float(errand.pickup["lng"])},
+                    "dropoff": {"lat": float(errand.dropoff["lat"]), "lng": float(errand.dropoff["lng"])},
+                    "routeLine": errand.route_line or [],
+                }
+                if errand
+                else None,
+                "driverOffers": [
+                    {"driver": o.driver.name, "vehicle": o.driver.vehicle_type, "status": o.status, "at": iso(o.created_at)}
+                    for o in DriverOffer.objects.filter(job=run.errand_id).select_related("driver").order_by("created_at")
+                ]
+                if errand
+                else [],
                 "notifications": [
                     {"title": n.title, "body": n.body, "at": iso(n.created_at)}
                     for n in Notification.objects.filter(business=business).order_by("-created_at")[:6]

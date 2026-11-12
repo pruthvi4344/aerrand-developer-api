@@ -77,13 +77,14 @@ class KeyCreationTests(APITestCase):
         self.client.credentials()
         self.assertEqual(self.create().status_code, 401)
 
-    def test_new_user_can_create_keys_straight_away(self):
+    def test_new_user_waits_for_approval_but_can_create_keys(self):
         register = self.client.post(
             "/v1/auth/register/",
             {"name": "New Person", "business": "New Biz", "email": "new@test.dev", "password": "portkey-test-123"},
             format="json",
         )
-        self.assertEqual(register.data["user"]["approvalStatus"], "approved")
+        # New businesses are reviewed by an Aerrand admin first. Their keys only work for the API once approved.
+        self.assertEqual(register.data["user"]["approvalStatus"], "pending")
         self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {register.data['token']}")
         self.assertEqual(self.create().status_code, 201)
 

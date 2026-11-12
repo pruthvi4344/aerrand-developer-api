@@ -12,6 +12,7 @@ from rest_framework.views import APIView
 from developer.request_log import RequestLogMixin
 
 from .auth import check_api_key
+from .drivers import check_jobs
 from .errors import ApiError, error_response, validation_failed
 from .models import Errand, IdempotencyRecord
 from .scopes import ENDPOINT_SCOPES
@@ -30,6 +31,7 @@ class PublicView(RequestLogMixin, APIView):
     def initial(self, request, *args, **kwargs):
         super().initial(request, *args, **kwargs)
         maybe_retry_soon()  # send any webhook retries that are due (at most once a minute)
+        check_jobs()  # release scheduled deliveries, carry on jobs a restart stopped (at most once a minute)
         if ENDPOINT_SCOPES[self.endpoint] is not None:
             check_api_key(request, self.endpoint)
 

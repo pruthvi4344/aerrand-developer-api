@@ -13,7 +13,7 @@ curl https://api.aerrand.com/v1/aerrands \\
   -H "Authorization: Bearer $AERRAND_KEY" \\
   -H "Idempotency-Key: $(uuidgen)" \\
   -H "Content-Type: application/json" \\
-  -d '{"quote_id":"qt_01J8N3","payment":{"mode":"wallet"}, ... }'`,
+  -d '{"quote_id":"qt_01J8N3","payment":{"method":"wallet"}, ... }'`,
   node: `const headers = {
   Authorization: \`Bearer \${process.env.AERRAND_KEY}\`,
   'Content-Type': 'application/json',
@@ -31,7 +31,7 @@ const quote = await fetch('https://api.aerrand.com/v1/quotes', {
 const aerrand = await fetch('https://api.aerrand.com/v1/aerrands', {
   method: 'POST',
   headers: { ...headers, 'Idempotency-Key': crypto.randomUUID() },
-  body: JSON.stringify({ quote_id: quote.id, payment: { mode: 'wallet' } /* , pickup, stops */ }),
+  body: JSON.stringify({ quote_id: quote.quote_id, payment: { method: 'wallet' } /* , pickup, stops */ }),
 }).then((r) => r.json());
 
 console.log(aerrand.status); // "searching"`,
@@ -48,7 +48,7 @@ quote = requests.post(f"{API}/quotes", headers=headers, json={
 aerrand = requests.post(
     f"{API}/aerrands",
     headers={**headers, "Idempotency-Key": str(uuid.uuid4())},
-    json={"quote_id": quote["id"], "payment": {"mode": "wallet"}},  # plus pickup and stops
+    json={"quote_id": quote["quote_id"], "payment": {"method": "wallet"}},  # plus pickup and stops
 ).json()
 
 print(aerrand["status"])  # "searching"`,

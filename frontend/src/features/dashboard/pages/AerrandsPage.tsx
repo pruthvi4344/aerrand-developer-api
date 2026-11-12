@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
-import { listAerrands, simulateAerrand } from '../dashboardApi';
+import LiveMap from '../../../components/map/LiveMap';
+import { listAerrands } from '../dashboardApi';
 import { useDashboard } from '../DashboardLayout';
 import { Aerrand, AerrandStatus } from '../types';
-import { Chip, EmptyState, ErrorBox, Modal, PageHeader, Skeleton, clock, money, useLoad, useToast } from '../ui';
+import { Chip, EmptyState, ErrorBox, Modal, PageHeader, Skeleton, clock, money, useLoad } from '../ui';
 
 const REFRESH_MS = 10_000; // check for new deliveries and status changes every 10 seconds
+const OPEN_REFRESH_MS = 3_000; // while a delivery's detail (and map) is open
 
 export const STATUS_LABEL: Record<AerrandStatus, string> = {
   pending_payment: 'Waiting for payment',
@@ -44,7 +46,6 @@ const statusTone = (status: string) => STATUS_TONE[status as AerrandStatus] ?? '
 
 export default function AerrandsPage() {
   const { showTest } = useDashboard();
-  const toast = useToast();
   const { data, loading, error, reload } = useLoad(() => listAerrands(showTest), [showTest]);
   const [filter, setFilter] = useState<(typeof FILTERS)[number]['id']>('all');
   const [query, setQuery] = useState('');
@@ -52,9 +53,10 @@ export default function AerrandsPage() {
 
   // Keep the list (and an open detail panel) up to date.
   useEffect(() => {
-    const timer = setInterval(reload, REFRESH_MS);
+    // Faster while a delivery is open, so its map moves smoothly.
+    const timer = setInterval(reload, openId ? OPEN_REFRESH_MS : REFRESH_MS);
     return () => clearInterval(timer);
-  }, [reload]);
+  }, [reload, openId]);
 
   const rows = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -69,16 +71,6 @@ export default function AerrandsPage() {
   }, [data, filter, query]);
 
   const open = data?.find((a) => a.id === openId) ?? null;
-
-  async function simulate(a: Aerrand) {
-    try {
-      await simulateAerrand(a.id);
-      toast('A test driver is on the way. Watch the status change.');
-      reload();
-    } catch (e) {
-      toast(e instanceof Error ? e.message : 'Could not start the simulation.', 'bad');
-    }
-  }
 
   return (
     <>
@@ -166,15 +158,35 @@ export default function AerrandsPage() {
         </div>
       )}
 
-      {open && <DeliveryDetail delivery={open} onSimulate={() => simulate(open)} onClose={() => setOpenId(null)} />}
+      {open && <DeliveryDetail delivery={open} onClose={() => setOpenId(null)} />}
     </>
   );
 }
 
-function DeliveryDetail({ delivery: a, onSimulate, onClose }: { delivery: Aerrand; onSimulate: () => void; onClose: () => void }) {
+const PAYMENT_METHOD: Record<string, string> = { wallet: 'wallet', invoice: 'invoice', checkout_link: 'payment link' };
+
+const ON_THE_ROAD = ['accepted', 'arrived', 'picked_up', 'in_transit', 'arrived_dropoff'];
+
+function DeliveryDetail({ delivery: a, onClose }: { delivery: Aerrand; onClose: () => void }) {
+  const moving = ON_THE_ROAD.includes(a.status);
   return (
     <Modal title={a.reference ?? `Delivery ${a.id.slice(0, 8)}`} onClose={onClose} wide>
       <div className="db-detail">
+        <div className="db-detail-map">
+          <LiveMap
+            pickup={a.pickupPoint}
+            dropoff={a.dropoffPoint}
+            routeLine={a.routeLine}
+            driver={moving ? a.driverLocation : null}
+            vehicleType={a.driver?.vehicleType}
+            height={240}
+            label={`Map of ${a.reference ?? 'this delivery'}`}
+          />
+          {moving && <span className="db-map-live">Live</span>}
+          <a className="db-map-link" href={`/track/${a.id}`} target="_blank" rel="noreferrer">
+            Customer tracking page ↗
+          </a>
+        </div>
         <div className="db-detail-grid">
           <div>
             <span>Status</span>
@@ -205,7 +217,8 @@ function DeliveryDetail({ delivery: a, onSimulate, onClose }: { delivery: Aerran
           <div>
             <span>Payment</span>
             <strong>
-              {a.paid ? 'Paid' : 'Not paid yet'} · {a.paymentMethod === 'checkout_link' ? 'payment link' : a.paymentMethod}
+              {a.paid ? 'Paid' : 'Not paid yet'} · {PAYMENT_METHOD[a.paymentMethod] ?? a.paymentMethod}
+              {a.refunded && <small className="db-sub">Refunded to your wallet</small>}
             </strong>
           </div>
           <div>
@@ -214,19 +227,19 @@ function DeliveryDetail({ delivery: a, onSimulate, onClose }: { delivery: Aerran
           </div>
         </div>
 
-        {a.testMode && (a.canSimulate || a.simulating) && (
-          <div className="db-callout">
-            {a.simulating ? (
-              <>A test driver is delivering this order. The status updates every few seconds.</>
-            ) : (
-              <>
-                This is a test delivery, so no real driver will come.{' '}
-                <button type="button" className="db-btn db-btn--primary db-btn--sm" onClick={onSimulate}>
-                  Simulate delivery
-                </button>
-              </>
-            )}
-          </div>
+        {a.status === 'pending' && a.scheduledAt && (
+          <p className="db-callout">
+            Scheduled for {new Date(a.scheduledAt).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}.
+            Drivers get the offer 15 minutes before.
+          </p>
+        )}
+        {a.status === 'broadcasted' && (
+          <p className="db-callout">Aerrand is offering this delivery to nearby drivers, one at a time. It updates as soon as one accepts.</p>
+        )}
+        {a.status === 'cancelled' && a.cancelReason && (
+          <p className="db-callout db-callout--warn">
+            Cancelled: {a.cancelReason}.{a.refunded && ' The money went back to your wallet.'}
+          </p>
         )}
 
         <h3 className="db-h3">Timeline</h3>
