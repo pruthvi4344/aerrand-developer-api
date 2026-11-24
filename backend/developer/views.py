@@ -18,6 +18,17 @@ from .permissions import HasApiScope
 from .request_log import RequestLogMixin
 from .serializers import MAX_ACTIVE_KEYS_PER_ENVIRONMENT, CreateKeySerializer, key_to_dict
 
+
+def key_alert(user, api_key, action):
+    """Security email for every key change. Shows the prefix only, never the key."""
+    from emails import sender
+
+    sender.to_business(
+        "api_key_event",
+        user,
+        {"action": action, "name": api_key.name, "prefix": api_key.prefix, "environment": api_key.environment, "when": sender.when()},
+    )
+
 ROTATE_GRACE = timedelta(hours=24)  # old key keeps working this long after a rotate
 
 
@@ -81,6 +92,7 @@ class ApiKeyListCreateView(DashboardView):
         expires_at = timezone.now() + timedelta(days=days) if days else None
 
         api_key, full_key = create_api_key(request.user, data["name"], data["environment"], data["scopes"], expires_at)
+        key_alert(request.user, api_key, "created")
         # The only time the full key ever leaves the server.
         return Response({"key": key_to_dict(api_key), "secret": full_key}, status=status.HTTP_201_CREATED)
 
@@ -101,6 +113,7 @@ class ApiKeyRotateView(DashboardView):
         old.save(update_fields=["status", "expires_at"])
 
         api_key, full_key = create_api_key(request.user, old.name, old.environment, old.scopes, new_expiry)
+        key_alert(request.user, api_key, "rotated")
         return Response({"key": key_to_dict(api_key), "secret": full_key}, status=status.HTTP_201_CREATED)
 
 
@@ -113,6 +126,7 @@ class ApiKeyRevokeView(DashboardView):
             api_key.status = "revoked"
             api_key.revoked_at = timezone.now()
             api_key.save(update_fields=["status", "revoked_at"])
+            key_alert(request.user, api_key, "revoked")
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 

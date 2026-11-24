@@ -1,8 +1,5 @@
-// Dashboard data layer.
-//
-// API keys call the real backend. Everything else is still MOCKED with in-memory sample data.
-// To connect the backend, replace each body with a call to the endpoint named in its comment
-// (TRD FR-UI-08). Keep the function names and return types so the pages do not change.
+// Dashboard data layer. Every function calls the real Django backend with the signed-in user's
+// login token. Keep the function names and return types so the pages do not change.
 
 import type {
   Aerrand,
@@ -18,36 +15,7 @@ import type {
   WebhookEvent,
 } from './types';
 import { getToken } from '../auth/authService';
-
-const wait = (ms = 450) => new Promise<void>((r) => setTimeout(r, ms));
-const ago = (mins: number) => new Date(Date.now() - mins * 60_000).toISOString();
-const uid = (p: string) => `${p}_${Math.random().toString(36).slice(2, 10)}`;
-
-const BASE62 = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
-function randomBase62(len: number) {
-  const bytes = new Uint8Array(len);
-  crypto.getRandomValues(bytes);
-  return Array.from(bytes, (b) => BASE62[b % 62]).join('');
-}
-
-/* ---------------- Sample data ---------------- */
-
-
-
-
-
-const wallet: Wallet = {
-  balance: 489.38,
-  currency: 'CAD',
-  pendingTopups: 0,
-  transactions: [
-    { id: 'wt_5', type: 'aerrand_charge', amount: -12.15, at: ago(6), reference: 'aer_d4410a9c' },
-    { id: 'wt_4', type: 'aerrand_refund', amount: 7.8, at: ago(60 * 25), reference: 'aer_0f11c2ee' },
-    { id: 'wt_3', type: 'aerrand_charge', amount: -9.8, at: ago(60 * 26), reference: 'aer_0f11c2ee' },
-    { id: 'wt_2', type: 'aerrand_charge', amount: -21.0, at: ago(60 * 50), reference: 'aer_a91b02e4' },
-    { id: 'wt_1', type: 'topup', amount: 500, at: ago(60 * 24 * 7), reference: 'Stripe top-up' },
-  ],
-};
+import { downloadFile } from './statements';
 
 /* ---------------- API keys (real backend) ---------------- */
 
@@ -150,10 +118,6 @@ export async function listAerrands(showTest: boolean): Promise<Aerrand[]> {
   return backend(`/v1/dashboard/errands/?test=${showTest}`);
 }
 
-// POST /v1/dashboard/errands/<id>/simulate/   (test deliveries: a pretend driver delivers it)
-export async function simulateAerrand(id: string): Promise<Aerrand> {
-  return backend(`/v1/dashboard/errands/${id}/simulate/`, { method: 'POST' });
-}
 
 /* ---------------- Notifications (the bell) ---------------- */
 
@@ -188,8 +152,36 @@ export async function listLogs(environment: Environment | 'all', filters: LogFil
   return backend(`/v1/api-logs/?${params}`);
 }
 
-// GET wallet for the signed-in business (dashboard wallet endpoint)
-export async function getWallet(): Promise<Wallet> {
-  await wait();
-  return { ...wallet, transactions: [...wallet.transactions] };
+// GET /v1/dashboard/wallet/   both balances (test and live) and the latest transactions
+export async function getWallet(showTest: boolean): Promise<Wallet> {
+  return backend(`/v1/dashboard/wallet/?test=${showTest}`);
+}
+
+// POST /v1/dashboard/wallet/top-up/   returns the link to the test payment page
+export async function startTopUp(amount: number, environment: Environment): Promise<{ checkoutUrl: string }> {
+  return backend('/v1/dashboard/wallet/top-up/', { method: 'POST', body: JSON.stringify({ amount, environment }) });
+}
+
+// GET /v1/dashboard/wallet/statement/   a PDF of one week or month
+export async function downloadStatement(environment: Environment, period: 'week' | 'month', start: string): Promise<void> {
+  await downloadFile(`/v1/dashboard/wallet/statement/?environment=${environment}&period=${period}&start=${start}`, getToken());
+}
+
+/* ---------------- Email settings ---------------- */
+
+// Which optional emails the business gets. Account and security emails always go out.
+export interface EmailPreferences {
+  wallet: boolean; // top-up receipts, low balance, refunds
+  deliveries: boolean; // a delivery was cancelled because no driver took it
+  webhooks: boolean; // a webhook endpoint keeps failing
+}
+
+// GET /v1/dashboard/email-preferences/
+export async function getEmailPreferences(): Promise<EmailPreferences> {
+  return backend('/v1/dashboard/email-preferences/');
+}
+
+// PATCH /v1/dashboard/email-preferences/   e.g. {"wallet": false}
+export async function saveEmailPreferences(changes: Partial<EmailPreferences>): Promise<EmailPreferences> {
+  return backend('/v1/dashboard/email-preferences/', { method: 'PATCH', body: JSON.stringify(changes) });
 }

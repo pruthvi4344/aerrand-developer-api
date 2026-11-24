@@ -156,6 +156,16 @@ def send_now(endpoint_pk, event, test_mode, attempt_number):
     if not succeeded and attempt_number <= len(RETRY_DELAYS):
         retry_at = timezone.now() + RETRY_DELAYS[attempt_number - 1]
 
+    if not succeeded:
+        from emails import sender
+
+        sender.to_business(
+            "webhook_failing",
+            endpoint.business,
+            {"url": endpoint.url, "event": event["type"], "problem": f"Answered {status_code}" if status_code else (error or "No answer")},
+            dedupe_key=str(endpoint.pk),
+            once_per=sender.ONE_DAY,
+        )
     return WebhookAttempt.objects.create(
         endpoint=endpoint,
         business_id=endpoint.business_id,

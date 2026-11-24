@@ -5,6 +5,13 @@ import BusinessVerificationPage from './features/admin/BusinessVerificationPage'
 import PaymentsPage from './features/admin/PaymentsPage';
 import AdminOverviewPage from './features/admin/AdminOverviewPage';
 import BusinessesPage from './features/admin/BusinessesPage';
+import BusinessDetailPage from './features/admin/BusinessDetailPage';
+import DriversPage from './features/admin/DriversPage';
+import EmailsPage from './features/admin/EmailsPage';
+import TrackPage from './features/tracking/TrackPage';
+import WalletsPage from './features/admin/WalletsPage';
+import ApiUsagePage from './features/admin/ApiUsagePage';
+import DriverAppPage from './features/driverapp/DriverAppPage';
 import AuthPage from './features/auth/AuthPage';
 import DashboardLayout from './features/dashboard/DashboardLayout';
 import AerrandsPage from './features/dashboard/pages/AerrandsPage';
@@ -54,9 +61,17 @@ export function AppRoutes() {
           <Route path="payments" element={<PaymentsPage />} />
           <Route path="overview" element={<AdminOverviewPage />} />
           <Route path="businesses" element={<BusinessesPage />} />
-          <Route path="api-usage" element={<AdminPlaceholder title="API usage" />} />
+          <Route path="businesses/:businessId" element={<BusinessDetailPage />} />
+          <Route path="drivers" element={<DriversPage />} />
+          <Route path="wallets" element={<WalletsPage />} />
+          <Route path="api-usage" element={<ApiUsagePage />} />
+          <Route path="emails" element={<EmailsPage />} />
           <Route path="settings" element={<AdminPlaceholder title="Settings" />} />
         </Route>
+        {/* Customer tracking page: the link every booking returns as tracking.public_url */}
+        <Route path="/track/:errandId" element={<TrackPage />} />
+        {/* Driver app: play one of the test drivers (needs an admin sign-in) */}
+        <Route path="/driver" element={<DriverAppPage />} />
         {/* Live demo of the whole project (needs DEMO_MODE on the backend) */}
         <Route path="/showcase" element={<ShowcasePage />} />
         <Route path="*" element={<Navigate to="/" replace />} />

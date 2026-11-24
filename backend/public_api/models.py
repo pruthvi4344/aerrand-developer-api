@@ -65,12 +65,19 @@ class Errand(models.Model):
     payment_reference = models.CharField(max_length=80, blank=True)  # e.g. "test_payment:..." once paid
     # Secret part of the test payment page link (checkout_link payments). Shared by all stops of a route.
     checkout_token = models.CharField(max_length=64, blank=True, db_index=True)
-    simulating = models.BooleanField(default=False)  # a pretend driver is running (test errands only)
+    wallet_refunded = models.BooleanField(default=False)  # this stop's share went back to the wallet (cancelled)
+
+    # Fake drivers (drivers.py). One background job finds a driver and delivers; for a route it covers every stop.
+    dispatching = models.BooleanField(default=False)  # a job is running for this errand
+    dispatch_heartbeat_at = models.DateTimeField(null=True, blank=True)  # the job is alive; old = it stopped (server restart)
+    driver_id = models.CharField(max_length=40, blank=True)  # Driver.driver_id once someone accepts
+    # The road the driver takes to this stop, as [[lat, lng], ...] (from the pickup, or the previous stop of a route).
+    route_line = models.JSONField(default=list, blank=True)
 
     checklists = models.JSONField(default=list, blank=True)  # [{"id", "title"}]
     tags = models.JSONField(default=list, blank=True)  # [{"id", "title"}]
 
-    # Filled in by the driver system later. Always empty for now.
+    # The assigned driver, as shown in tracking (a copy, so old deliveries keep the details they had).
     driver = models.JSONField(null=True, blank=True)
     driver_location = models.JSONField(null=True, blank=True)  # {"lat", "lng", "heading", "updated_at"}
     proof_of_delivery = models.JSONField(null=True, blank=True)
@@ -154,6 +161,94 @@ class WebhookAttempt(models.Model):
 
     class Meta:
         db_table = "webhook_attempts"
+        ordering = ["-created_at"]
+
+
+class Wallet(models.Model):
+    """A business's prepaid balance (fake money for now). One for test keys, one for live keys. Stored in `wallets`."""
+
+    business = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="wallets")
+    environment = models.CharField(max_length=4)  # "test" or "live"
+    balance_cents = models.IntegerField(default=0)  # never below 0
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "wallets"
+        unique_together = [("business", "environment")]
+
+
+class WalletTransaction(models.Model):
+    """Every change to a wallet: a top-up, a delivery charge or a refund. Stored in `wallet_transactions`."""
+
+    transaction_id = models.CharField(max_length=40, unique=True)  # "wtx_..."
+    business = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="wallet_transactions")
+    environment = models.CharField(max_length=4)
+    kind = models.CharField(max_length=10)  # topup, charge, refund or adjustment (an Aerrand admin, by hand)
+    amount_cents = models.IntegerField()  # money in is positive, money out is negative
+    balance_after_cents = models.IntegerField()
+    errand_ids = models.JSONField(default=list, blank=True)  # the deliveries it was for (a route charge covers every stop)
+    reference = models.CharField(max_length=255, blank=True)  # the business's order number, e.g. ORD-2045
+    description = models.CharField(max_length=255, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "wallet_transactions"
+        ordering = ["-created_at"]
+
+
+class TopUp(models.Model):
+    """A top-up waiting on the fake payment page (/v1/test-payments/top-up/<token>/). Stored in `wallet_topups`."""
+
+    business = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="wallet_topups")
+    environment = models.CharField(max_length=4)
+    amount_cents = models.IntegerField()
+    token = models.CharField(max_length=64, unique=True)
+    status = models.CharField(max_length=10, default="pending")  # pending, paid or cancelled
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "wallet_topups"
+
+
+class Driver(models.Model):
+    """A fake driver (Aerrander). Created the first time they're needed (drivers.py). Stored in `drivers`."""
+
+    driver_id = models.CharField(max_length=40, unique=True)  # "drv_..."
+    name = models.CharField(max_length=80)
+    phone = models.CharField(max_length=20)
+    rating = models.FloatField(default=4.8)
+    vehicle_type = models.CharField(max_length=20)
+    vehicle_model = models.CharField(max_length=60)
+    plate_number = models.CharField(max_length=20)
+    total_deliveries = models.IntegerField(default=0)
+    online = models.BooleanField(default=True)  # offline drivers get no offers
+    auto_answer = models.BooleanField(default=True)  # answers offers by itself; off = an admin answers on the Drivers page
+    manual_driving = models.BooleanField(default=False)  # someone drives it from the driver app: steps wait for their taps
+    accept_chance = models.IntegerField(default=80)  # percent, for automatic answers
+    current_job = models.CharField(max_length=40, blank=True)  # the job (route or errand id) they're doing; "" = free
+    lat = models.FloatField(default=42.3149)  # where the driver is now
+    lng = models.FloatField(default=-83.0364)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "drivers"
+
+
+class DriverOffer(models.Model):
+    """A delivery offered to one driver. They accept or reject it, or it expires. Stored in `driver_offers`."""
+
+    driver = models.ForeignKey(Driver, on_delete=models.CASCADE, related_name="offers")
+    job = models.CharField(max_length=40)  # batch_id for a route, otherwise the errand_id
+    errand_ids = models.JSONField(default=list)
+    summary = models.JSONField(default=dict)  # business, reference, pickup, dropoff, stops, total: for the admin page
+    status = models.CharField(max_length=10, default="pending")  # pending, accepted, rejected, expired, withdrawn
+    answered_by = models.CharField(max_length=80, blank=True)  # "driver", "admin:<username>" or "timeout"
+    expires_at = models.DateTimeField()
+    answered_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "driver_offers"
         ordering = ["-created_at"]
 
 

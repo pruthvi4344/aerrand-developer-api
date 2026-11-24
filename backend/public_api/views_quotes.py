@@ -16,12 +16,18 @@ from .shapes import iso
 from .validation import add, choice, coordinates, date_time, number, parcel_counts, parcel_size
 
 QUOTE_MINUTES = 15
+# A quote can be used to book a delivery for 15 minutes. After that it expires.
+
 ID_LETTERS = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+# Characters used in quote IDs. I, L, O and U are left out so they can't be mixed up with 1 and 0.
+    # Makes a random ID like "qt_7KQ2M9XB4D1HTR0P". secrets makes it impossible to guess.
+
 
 
 def new_quote_id():
     return "qt_" + "".join(secrets.choice(ID_LETTERS) for _ in range(16))
 
+        # Sends back the list of areas where Aerrand delivers.
 
 class ServiceAreasView(PublicView):
     endpoint = "GET /v1/service-areas"
@@ -29,6 +35,8 @@ class ServiceAreasView(PublicView):
     def get(self, request):
         return Response({"serviceAreas": SERVICE_AREAS, "updatedAt": SERVICE_AREAS_UPDATED_AT})
 
+        # Two kinds of quote: "stops" means a route with one or more drop-offs,
+        # "dropoff" means a single parcel going to one place.
 
 class QuotesView(PublicView):
     endpoint = "POST /v1/quotes"
@@ -46,6 +54,8 @@ class QuotesView(PublicView):
         if not isinstance(value, dict):
             add(errors, field, "Send an object with lat and lng.")
             return None
+                # Stops must be a list with at least 1 stop and no more than the maximum allowed.
+
         lat, lng = coordinates(errors, field, value, strings_only=False)
         return None if lat is None else {"lat": lat, "lng": lng}
 
@@ -54,6 +64,9 @@ class QuotesView(PublicView):
         pickup = self.point(errors, "pickup", body.get("pickup"))
         stops = []
         raw_stops = body.get("stops")
+                # Collect every mistake first, then send them all back together so the developer can fix them in one go.
+        # Aerrand always works out the price itself. The business can never send its own price.
+
         if not isinstance(raw_stops, list) or not 1 <= len(raw_stops) <= pricing.MAX_STOPS:
             add(errors, "stops", f"Send 1 to {pricing.MAX_STOPS} stops.")
             raw_stops = []
@@ -80,6 +93,7 @@ class QuotesView(PublicView):
             hst=result["hst"],
             over_van_capacity=result["overVanCapacity"],
         )
+        # If no delivery time is sent, the price is worked out for right now.
 
     def parcel_quote(self, request, body):
         errors = {}
@@ -97,9 +111,14 @@ class QuotesView(PublicView):
         when = date_time(errors, "scheduled_at", body.get("scheduled_at")) or timezone.now()
         if errors:
             raise validation_failed(errors)
+        # Save the quote so the booking step can check it later.
+        # Money is stored in cents (whole numbers) to avoid rounding mistakes.
 
         result = pricing.parcel_quote(pickup, dropoff, size, priority, declared_value, when)
+       
         # A booking pays the fees plus tax. The held item value (escrow) isn't part of the delivery price.
+                    # The quote belongs to this business only, so no other business can use it.
+
         return self.save(
             request,
             kind="parcel",

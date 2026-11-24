@@ -1,23 +1,18 @@
 """Business dashboard endpoints (signed in with the dashboard login, not an API key).
 
     GET  /v1/dashboard/errands/?test=true|false     this business's deliveries, newest first
-    POST /v1/dashboard/errands/<id>/simulate/        start a pretend driver (test deliveries only)
     GET  /v1/dashboard/notifications/?test=...      the bell: unread count and latest messages
     POST /v1/dashboard/notifications/read/          mark them all read (the bell was opened)
 """
 
-import uuid
-
 from django.utils import timezone
-from rest_framework import exceptions
 from rest_framework.response import Response
 
 from developer.views import DashboardView
 
-from .errors import ApiError
+from .drivers import check_jobs
 from .models import Errand, Notification
 from .shapes import iso
-from .simulation import CAN_START_FROM, start_simulation
 
 MAX_ROWS = 200
 
@@ -36,6 +31,13 @@ def items_text(errand):
     if errand.parcel:
         return f"{errand.parcel.get('quantity') or 1} {errand.parcel.get('size', '')}".strip()
     return None
+
+
+def point_of(place):
+    try:
+        return {"lat": float(place["lat"]), "lng": float(place["lng"])}
+    except (KeyError, TypeError, ValueError):
+        return None
 
 
 def dashboard_row(errand):
@@ -62,37 +64,30 @@ def dashboard_row(errand):
         "price": errand.price_cents / 100,
         "paid": errand.payment_status,
         "paymentMethod": errand.payment_method,
+        "refunded": errand.wallet_refunded,
+        "cancelReason": (errand.cancellation or {}).get("reason"),
         "keyPrefix": errand.api_key_prefix or None,
         "testMode": errand.test_mode,
         "driver": driver,
         "proofPhotoUrl": (errand.proof_of_delivery or {}).get("photo_url"),
+        "scheduledAt": iso(errand.scheduled_at),
+        # For the live map
+        "pickupPoint": point_of(errand.pickup),
+        "dropoffPoint": point_of(errand.dropoff),
+        "driverLocation": errand.driver_location,
+        "routeLine": errand.route_line or [],
         "timeline": [{"status": t.get("status"), "state": t.get("state"), "at": t.get("at")} for t in errand.timeline or []],
-        "canSimulate": errand.test_mode and errand.payment_status and errand.status in CAN_START_FROM and not errand.simulating,
-        "simulating": errand.simulating,
         "createdAt": iso(errand.created_at),
     }
 
 
 class DashboardErrandsView(DashboardView):
     def get(self, request):
+        check_jobs()  # release scheduled deliveries, carry on jobs a server restart stopped
         errands = Errand.objects.filter(business=request.user)
         if not show_test(request):
             errands = errands.filter(test_mode=False)
         return Response([dashboard_row(e) for e in errands.order_by("-created_at")[:MAX_ROWS]])
-
-
-class DashboardSimulateView(DashboardView):
-    def post(self, request, errand_id):
-        try:
-            errand = Errand.objects.get(errand_id=uuid.UUID(str(errand_id)), business=request.user)
-        except (Errand.DoesNotExist, ValueError):
-            raise exceptions.NotFound("That delivery doesn't exist.")
-        try:
-            start_simulation(errand, request.build_absolute_uri("/v1/proof-photos/test-delivery.svg"))
-        except ApiError as error:  # e.g. not paid yet, or already simulating
-            return Response({"detail": error.message}, status=error.status)
-        errand.refresh_from_db()
-        return Response(dashboard_row(errand), status=202)
 
 
 def own_notifications(request):

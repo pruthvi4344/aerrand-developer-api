@@ -23,7 +23,7 @@ export default function PaymentsPage() {
 
   return (
     <>
-      <PageHeader title="Payments" description="Deliveries paid by invoice that are waiting for payment. Mark one as paid to send it to drivers." />
+      <PageHeader title="Invoices" description="Deliveries paid by invoice that are waiting for payment. Mark one as paid to send it to drivers." />
       {loading && !data && <Skeleton rows={3} />}
       {error && <ErrorBox message={error} onRetry={reload} />}
       {data && data.length === 0 && (

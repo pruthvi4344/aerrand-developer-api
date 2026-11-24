@@ -10,6 +10,12 @@ from .serializers import LoginSerializer, RegisterSerializer, VerificationSerial
 from .tokens import TokenAuthentication, make_token
 
 
+def email(kind, user, data):
+    from emails import sender  # imported here: the emails app is optional for this module
+
+    sender.to_business(kind, user, data)
+
+
 def user_data(user):
     # Users created before aerrand_users existed get their record made here.
     profile, _ = AerrandUser.objects.get_or_create(
@@ -36,6 +42,9 @@ class RegisterView(APIView):
         serializer = RegisterSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         user = serializer.save()
+        from emails import sender
+
+        email("welcome", user, {"first_name": sender.first_name(user), "business": sender.business_name(user)})
         return Response(
             {"user": user_data(user), "token": make_token(user)},
             status=status.HTTP_201_CREATED,
@@ -139,4 +148,16 @@ class VerificationView(APIView):
         else:
             verification.log("resubmitted", "Updated details and resubmitted", data["applicant_name"])
         verification.save()
+        from emails import sender
+
+        email("verification_received", request.user, {"business": verification.business_name, "applicant": verification.applicant_name})
+        sender.to_team(
+            "team_new_business",
+            {
+                "business": verification.business_name,
+                "applicant": verification.applicant_name,
+                "email": request.user.email,
+                "website": verification.website,
+            },
+        )
         return Response(verification_data(verification), status=status.HTTP_201_CREATED)

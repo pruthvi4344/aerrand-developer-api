@@ -22,12 +22,15 @@ Open http://localhost:5174. `npm run dev` starts both the shop and the store ser
 ## Test it with a test key
 
 1. In the Aerrand dashboard (http://localhost:5173), sign in with an **approved** business and create a **Test** key with all permissions. Copy it.
+   Then open **Wallet** and top up the **test wallet** (fake money). The shop's deliveries are paid from it.
 2. In the shop, open **Profile**, paste the key, keep the base URL `http://localhost:8000/v1`, and click **Save**.
 3. Click **Test connection**. You should see a green "Connected. Aerrand delivers in: Windsor."
 4. Add a few products and open **Cart**. Type an address (for example `401 Sunset Ave Windsor`) and pick a suggestion, or click **Use my current location**. The Aerrand delivery price appears (`POST /v1/quotes`).
 5. Click **Place order** (`POST /v1/errands`). The confirmation page shows the errand ID, the status from `GET /v1/errands/{id}/tracking`, and a link to the public tracking page.
 
-Test keys never send a real driver or charge money: the order is marked paid straight away with status `pending`.
+The delivery is paid from the shop's test wallet as soon as the order is placed (no real money). Aerrand's test drivers
+then get the offer: one accepts and delivers it, and **Refresh status** on the confirmation page follows along. If the
+wallet is too low, the order fails with `insufficient_funds`.
 
 ## Try the errors
 
@@ -55,4 +58,46 @@ If `npm install` fails with `Cannot read properties of null (reading 'edgesOut')
 
 ## Address search
 
-As the customer types (searching 400 ms after they stop), the store server asks Photon, a free OpenStreetMap geocoder, for up to 5 matches near the store. Results near Windsor come first, but Photon doesn't filter, so an address in another city can be picked. Aerrand then refuses the booking with `service_area_unavailable`, and checkout shows its message. **Use my current location** asks the browser for your position (it works on `localhost`) and turns it into an address with Photon. Photon is a shared free service: fine for a demo, not for a real shop's traffic.
+As the customer types, the store server suggests up to 5 addresses. It uses **Google Places** when the store has a
+Google Maps key, and the free **Photon** search (OpenStreetMap) otherwise.
+
+- **Google Places** (recommended): fast, exact street numbers, Canada only, nearest to the store first. The key stays on
+  the store server, like the Aerrand key.
+- **Photon** (no key): limited to the Windsor area, but slower, often without house numbers, and sometimes down. A search
+  that takes more than 5 seconds stops with a message.
+
+**Use my current location** asks the browser for your position (it works on `localhost`) and turns it into an address
+with the same service.
+
+### Set up Google Places
+
+1. In [Google Cloud Console](https://console.cloud.google.com/), create a project and turn on billing. Google gives a
+   free monthly allowance; a class demo stays well inside it.
+2. Under **APIs & Services → Library**, enable **Places API (New)** and **Geocoding API**.
+3. Under **APIs & Services → Credentials**, create an **API key**. Restrict it to those two APIs.
+4. Enable **Maps JavaScript API** too (for the live map on the order page).
+5. Copy `demo-store/.env.example` to `demo-store/.env`, put the key after `GOOGLE_MAPS_API_KEY=`, and restart
+   `npm run dev`. Profile → Address search then says "Using Google Places".
+
+Each address costs one search: the suggestions and the pick share a session token, so Google bills them together.
+Never commit the key: `.env` is ignored by git. The address search runs on the store server, so the key isn't
+needed in the page for it. The live map does load the key in the browser (Google Maps can't draw a map
+otherwise), so in Google Cloud restrict the key to your site's addresses.
+
+## Deploy it (Render)
+
+The store runs as one Node web service: the server serves the built shop pages and its `/store-api`.
+
+1. In Render, **New → Web Service**, pick this repo, and set:
+   - **Root directory:** `demo-store`
+   - **Build command:** `npm install --include=dev && npm run build`
+   - **Start command:** `npm start`
+2. Add these **environment variables**:
+   - `AERRAND_API_KEY`: a **test** key created in the deployed Aerrand dashboard
+   - `AERRAND_BASE_URL`: the deployed API, e.g. `https://aerrand-developer-api.onrender.com/v1`
+   - `GOOGLE_MAPS_API_KEY`: optional, for Google address search and maps
+3. Deploy. With `AERRAND_API_KEY` set, the Profile page is read-only, so nobody visiting the shop can change the key
+   or point it at another server.
+
+Anyone who finds the shop's address can place test orders, which spend the test wallet of the key's business.
+Use a test key only, never a live one.
