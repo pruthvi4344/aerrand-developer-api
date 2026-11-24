@@ -1,4 +1,5 @@
 from django.contrib.auth import authenticate
+from django.contrib.auth.models import update_last_login
 from rest_framework import status
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
@@ -62,6 +63,7 @@ class LoginView(APIView):
         if user is None:
             return Response({"detail": "Invalid email or password."},
                             status=status.HTTP_401_UNAUTHORIZED)
+        update_last_login(None, user)
         return Response({"user": user_data(user), "token": make_token(user)})
 
 

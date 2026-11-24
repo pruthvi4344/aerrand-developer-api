@@ -86,6 +86,15 @@ DATABASES = {
     }
 }
 DEFAULT_AUTO_FIELD = "django_mongodb_backend.fields.ObjectIdAutoField"
+
+# Some networks (college/office Wi-Fi) have DNS servers that can't look up mongodb+srv:// records.
+# Set MONGODB_DNS_SERVERS=8.8.8.8,1.1.1.1 in .env to use these DNS servers for that lookup instead.
+if env("MONGODB_DNS_SERVERS"):
+    import dns.resolver
+
+    dns.resolver.default_resolver = dns.resolver.Resolver(configure=False)
+    dns.resolver.default_resolver.nameservers = [s.strip() for s in env("MONGODB_DNS_SERVERS").split(",") if s.strip()]
+
 # Django's built-in apps need Mongo-compatible migrations (ObjectId primary keys).
 MIGRATION_MODULES = {
     "admin": "mongo_migrations.admin",

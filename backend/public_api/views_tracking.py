@@ -15,10 +15,12 @@ class ErrandDetailView(PublicView):
 
     def get(self, request, errand_id):
         return Response(full_errand(request, get_own_errand(request, errand_id)))
+        # Get one errand. get_own_errand makes sure it belongs to this business, otherwise it returns 404.
 
 
 class TrackingView(PublicView):
     endpoint = "GET /v1/errands/{id}/tracking"
+        # Send back only the live tracking details for this errand.
 
     def get(self, request, errand_id):
         return Response({"status": True, "data": tracking(get_own_errand(request, errand_id))})
@@ -28,10 +30,13 @@ class PublicTrackingView(PublicView):
     """No API key: the errand id is the token. Only the safe subset is returned."""
 
     endpoint = "GET /v1/errands/{id}/public"
+        # Turn the id into a UUID. If it isn't a valid id, treat it as not found.
 
     def get(self, request, errand_id):
         try:
             errand = Errand.objects.filter(errand_id=uuid.UUID(str(errand_id))).first()
+                    # Unknown errand: send back 404 not found.
+
         except ValueError:
             errand = None
         if errand is None:
@@ -49,5 +54,6 @@ TEST_PROOF_SVG = """<svg xmlns="http://www.w3.org/2000/svg" width="640" height="
 </svg>"""
 
 
+# Sends the fake proof-of-delivery photo as an image, used in test mode.
 def test_proof_photo(request):
     return HttpResponse(TEST_PROOF_SVG, content_type="image/svg+xml")
