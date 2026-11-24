@@ -469,3 +469,46 @@ export const listDriverChoices = (): Promise<DriverChoice[]> => adminFetch('/v1/
 export const getDriverApp = (id: string): Promise<DriverAppState> => adminFetch(`/v1/admin/driver-app/${id}/`);
 export const takeOverDriver = (id: string, on: boolean): Promise<DriverAppState> => adminFetch(`/v1/admin/driver-app/${id}/take-over/`, 'POST', { on });
 export const driverNextStep = (id: string): Promise<DriverAppState> => adminFetch(`/v1/admin/driver-app/${id}/next/`, 'POST', {});
+
+/* ---------------- Emails (backend/emails) ---------------- */
+
+export type EmailStatus = 'queued' | 'sent' | 'failed' | 'skipped' | 'not_sent';
+
+export interface EmailLogRow {
+  id: string;
+  kind: string;
+  title: string;
+  category: string;
+  business: string | null;
+  to: string; // who it was for
+  sentTo: string | null; // where it really went (the test inbox while testing)
+  subject: string;
+  status: EmailStatus;
+  detail: string | null;
+  at: string;
+}
+
+export interface EmailLogPage extends Paged<EmailLogRow> {
+  sending: boolean; // false = no Resend key, nothing really goes out
+  testInbox: string | null;
+  from: string;
+}
+
+export interface EmailTemplate {
+  kind: string;
+  title: string;
+  category: string;
+}
+
+export interface EmailPreview extends EmailTemplate {
+  subject: string;
+  html: string;
+  text: string;
+}
+
+export const listEmails = (p: { status?: string; page?: number; pageSize?: number }): Promise<EmailLogPage> =>
+  adminFetch(`/v1/admin/emails/?${query({ status: p.status, page: p.page, page_size: p.pageSize })}`);
+export const listEmailTemplates = (): Promise<EmailTemplate[]> => adminFetch('/v1/admin/emails/previews/');
+export const getEmailPreview = (kind: string): Promise<EmailPreview> => adminFetch(`/v1/admin/emails/previews/${kind}/`);
+export const sendEmailSample = (kind: string): Promise<{ status: EmailStatus; to: string; detail: string | null }> =>
+  adminFetch(`/v1/admin/emails/previews/${kind}/send/`, 'POST', {});

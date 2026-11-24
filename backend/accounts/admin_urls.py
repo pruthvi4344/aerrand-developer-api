@@ -1,5 +1,6 @@
 from django.urls import path
 
+from emails import views as email_views
 from public_api import views_admin, views_admin_business, views_admin_wallet, views_driver_app
 
 from .admin_api import AdminLoginView, AdminMeView, VerificationActionView, VerificationChecksView, VerificationListView
@@ -36,4 +37,9 @@ urlpatterns = [
     path("wallet/statement/", views_admin_wallet.AdminStatementView.as_view()),
     path("wallet/transactions/<str:transaction_id>/refund/", views_admin_wallet.AdminRefundView.as_view()),
     path("api-usage/", views_admin.AdminApiUsageView.as_view()),
+    # Emails: the log of everything sent, and previews of every template
+    path("emails/", email_views.AdminEmailLogView.as_view()),
+    path("emails/previews/", email_views.AdminEmailPreviewListView.as_view()),
+    path("emails/previews/<str:kind>/", email_views.AdminEmailPreviewView.as_view()),
+    path("emails/previews/<str:kind>/send/", email_views.AdminEmailPreviewSendView.as_view()),
 ]

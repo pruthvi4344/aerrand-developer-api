@@ -64,8 +64,24 @@ def cancel(errand, reason, cancelled_by):
         "cancelled_by": cancelled_by,
         "cancelled_at": iso(timezone.now()),
     }
-    wallet.refund(errand, reason or "Cancelled")
+    by_aerrand = cancelled_by == "aerrand"  # e.g. no driver accepted it
+    refunded = wallet.refund(errand, reason or "Cancelled", send_email=not by_aerrand)
     move_to(errand, "cancelled", "CANCELLED", "errand.cancelled")
+    if by_aerrand:
+        from emails import sender
+
+        sender.to_business(
+            "delivery_no_driver",
+            errand.business,
+            {
+                "reference": errand.reference,
+                "dropoff": errand.dropoff.get("label"),
+                "refunded": refunded.amount_cents / 100 if refunded else None,
+                "test_mode": errand.test_mode,
+            },
+            dedupe_key=str(errand.batch_id or errand.errand_id),
+            once_per=sender.ONE_DAY,
+        )
 
 
 def errands_paid_together(errand):

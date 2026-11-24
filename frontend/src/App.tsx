@@ -7,6 +7,7 @@ import AdminOverviewPage from './features/admin/AdminOverviewPage';
 import BusinessesPage from './features/admin/BusinessesPage';
 import BusinessDetailPage from './features/admin/BusinessDetailPage';
 import DriversPage from './features/admin/DriversPage';
+import EmailsPage from './features/admin/EmailsPage';
 import TrackPage from './features/tracking/TrackPage';
 import WalletsPage from './features/admin/WalletsPage';
 import ApiUsagePage from './features/admin/ApiUsagePage';
@@ -64,6 +65,7 @@ export function AppRoutes() {
           <Route path="drivers" element={<DriversPage />} />
           <Route path="wallets" element={<WalletsPage />} />
           <Route path="api-usage" element={<ApiUsagePage />} />
+          <Route path="emails" element={<EmailsPage />} />
           <Route path="settings" element={<AdminPlaceholder title="Settings" />} />
         </Route>
         {/* Customer tracking page: the link every booking returns as tracking.public_url */}
