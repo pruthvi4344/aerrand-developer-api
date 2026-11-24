@@ -136,6 +136,9 @@ class BusinessSuspendView(AdminView):
         else:
             raise exceptions.NotFound()
         profile.save()
+        from emails import sender
+
+        sender.to_business(f"business_{action}ed", profile.user, {"business": profile.business_name})
         return Response(business_row(profile))
 
 

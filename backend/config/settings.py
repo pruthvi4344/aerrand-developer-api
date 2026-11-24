@@ -45,6 +45,7 @@ INSTALLED_APPS = [
     "developer",
     "accounts",
     "public_api",  # the public /v1 API used with API keys
+    "emails",  # email notifications (Resend)
 ]
 
 MIDDLEWARE = [
@@ -141,3 +142,15 @@ OSRM_URL = env("OSRM_URL", "https://router.project-osrm.org")
 DEMO_MODE = env("DEMO_MODE", "true" if DEBUG else "false").lower() == "true"
 # The showcase's demo business. Its data is deleted by "Reset demo", and its API key is refused when DEMO_MODE is off.
 SHOWCASE_EMAIL = "showcase-demo@aerrand.dev"
+
+# Email notifications (emails/), sent through Resend (https://resend.com).
+RESEND_API_KEY = env("RESEND_API_KEY", "")
+EMAIL_FROM = env("EMAIL_FROM", "Aerrand <onboarding@resend.dev>")
+# Until a sending domain is verified, Resend only delivers to your own address: every email goes here instead.
+EMAIL_TEST_INBOX = env("EMAIL_TEST_INBOX", "").strip()
+# Who gets the Aerrand team emails (e.g. "a new business is waiting for approval").
+AERRAND_TEAM_EMAIL = env("AERRAND_TEAM_EMAIL", "").strip()
+# Really send only with a key, and never from tests.
+EMAILS_SEND = bool(RESEND_API_KEY) and not TESTING
+# Links in emails point to the dashboard site (the same site as the tracking page).
+APP_BASE_URL = env("APP_BASE_URL", TRACKING_PAGE_BASE_URL).rstrip("/")

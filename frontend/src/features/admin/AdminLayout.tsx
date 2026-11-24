@@ -15,6 +15,7 @@ const NAV = [
   { to: '/admin/wallets', label: 'Wallets', icon: 'wallet' },
   { to: '/admin/drivers', label: 'Drivers', icon: 'truck' },
   { to: '/admin/api-usage', label: 'API usage', icon: 'logs' },
+  { to: '/admin/emails', label: 'Emails', icon: 'mail' },
   { to: '/admin/settings', label: 'Settings', icon: 'settings' },
 ];
 

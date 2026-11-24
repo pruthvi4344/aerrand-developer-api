@@ -376,3 +376,33 @@ button.adm-stat-link:hover { border-color: var(--lav-300); }
 }
 .adm-biz-link { font-weight: 800; color: var(--ink); text-decoration: none; } .adm-biz-link:hover { color: var(--purple-700); text-decoration: underline; }
 .adm-tab-panel .db-badges { flex-wrap: nowrap; white-space: nowrap; }
+
+/* ---------------- Emails page ---------------- */
+.adm-email-tabs { margin-bottom: 16px; }
+.adm-sub { display: block; color: var(--muted); font-size: 0.8rem; font-weight: 500; margin-top: 2px; overflow-wrap: anywhere; }
+.adm-nowrap { white-space: nowrap; }
+.adm-email-table td { vertical-align: top; }
+.adm-email-to { overflow-wrap: anywhere; min-width: 160px; }
+.adm-email-banner { margin-bottom: 16px; padding: 12px 16px; border-radius: 14px; background: #eefaf3; border: 1px solid #c5ecd5; color: #145c35; font-size: 0.9rem; }
+.adm-email-banner.is-off { background: #fff7e8; border-color: #f4dcae; color: #7a4d00; }
+.adm-email-layout { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 16px; align-items: start; }
+.adm-email-list { display: grid; gap: 14px; position: sticky; top: 76px; }
+.adm-email-list h3 { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin: 0 0 4px; }
+.adm-email-list ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.adm-email-list button { width: 100%; text-align: left; border: 0; background: none; padding: 7px 10px; border-radius: 9px; font: 600 0.88rem var(--sans); color: inherit; cursor: pointer; }
+.adm-email-list button:hover { background: var(--lav-50); }
+.adm-email-list button[aria-current='true'] { background: var(--lav-100); color: var(--purple-700); }
+.adm-email-preview { display: grid; gap: 14px; min-width: 0; }
+.adm-email-preview-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.adm-email-preview-head strong { overflow-wrap: anywhere; }
+.adm-email-preview-tools { display: flex; gap: 10px; flex-wrap: wrap; }
+.adm-email-frame-wrap { background: #eceaf3; border-radius: 14px; padding: 16px 8px; display: flex; justify-content: center; overflow: hidden; }
+.adm-email-frame { border: 0; background: #fff; border-radius: 10px; height: 760px; width: 100%; max-width: 680px; box-shadow: 0 6px 24px rgba(36, 19, 95, 0.12); transition: max-width 0.25s; }
+.adm-email-frame.is-phone { max-width: 375px; }
+.adm-email-text { margin: 0; padding: 16px; border-radius: 14px; background: var(--lav-50); border: 1px solid var(--line); white-space: pre-wrap; font-size: 0.85rem; max-height: 760px; overflow: auto; }
+.adm-email-hint { margin: 0; font-size: 0.82rem; }
+@media (max-width: 900px) {
+  .adm-email-layout { grid-template-columns: minmax(0, 1fr); }
+  .adm-email-list { position: static; }
+  .adm-email-frame { height: 640px; }
+}

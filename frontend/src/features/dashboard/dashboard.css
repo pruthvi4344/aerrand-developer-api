@@ -499,3 +499,10 @@ body:has(.db) { margin: 0; background: #f8f6ff; }
   .db-btn, .db-card, .db-stat, .db-periods button { transition: none; }
   .db-btn:active:not(:disabled), .db-stat:hover, .db-periods button:hover { transform: none; }
 }
+
+/* Settings: email notifications */
+.db-email-settings > p { margin: 0 0 12px; font-size: 0.9rem; }
+.db-email-options { list-style: none; margin: 0; padding: 0; display: grid; }
+.db-email-options li { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 12px 0; border-top: 1px solid var(--line); }
+.db-email-options li > span { display: grid; gap: 2px; min-width: 0; }
+.db-email-options small { color: var(--muted); font-size: 0.82rem; }

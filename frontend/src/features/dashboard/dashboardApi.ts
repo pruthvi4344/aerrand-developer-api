@@ -166,3 +166,22 @@ export async function startTopUp(amount: number, environment: Environment): Prom
 export async function downloadStatement(environment: Environment, period: 'week' | 'month', start: string): Promise<void> {
   await downloadFile(`/v1/dashboard/wallet/statement/?environment=${environment}&period=${period}&start=${start}`, getToken());
 }
+
+/* ---------------- Email settings ---------------- */
+
+// Which optional emails the business gets. Account and security emails always go out.
+export interface EmailPreferences {
+  wallet: boolean; // top-up receipts, low balance, refunds
+  deliveries: boolean; // a delivery was cancelled because no driver took it
+  webhooks: boolean; // a webhook endpoint keeps failing
+}
+
+// GET /v1/dashboard/email-preferences/
+export async function getEmailPreferences(): Promise<EmailPreferences> {
+  return backend('/v1/dashboard/email-preferences/');
+}
+
+// PATCH /v1/dashboard/email-preferences/   e.g. {"wallet": false}
+export async function saveEmailPreferences(changes: Partial<EmailPreferences>): Promise<EmailPreferences> {
+  return backend('/v1/dashboard/email-preferences/', { method: 'PATCH', body: JSON.stringify(changes) });
+}

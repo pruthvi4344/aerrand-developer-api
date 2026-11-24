@@ -7,4 +7,5 @@ urlpatterns = [
     path("v1/auth/", include("accounts.urls")),
     path("v1/", include("developer.urls")),
     path("v1/", include("public_api.urls")),  # public API: quotes, errands, tracking (API key)
+    path("v1/", include("emails.urls")),  # email settings for businesses
 ]

@@ -21,6 +21,12 @@ from .models import Errand, TopUp, Wallet, WalletTransaction
 from .notifications import notify_business, recently_notified
 from .shapes import iso
 
+
+def email(kind, business, data, **kwargs):
+    from emails import sender  # imported here to keep this module free of the emails app at import time
+
+    sender.to_business(kind, business, data, **kwargs)
+
 LOW_BALANCE_CENTS = 2000  # below $20 we warn the business
 MIN_TOP_UP_CENTS = 1000  # $10
 MAX_TOP_UP_CENTS = 100000  # $1,000
@@ -90,6 +96,7 @@ def charge(business, environment, amount_cents, reference=""):
             business, "wallet", "Wallet balance is low",
             f"Your {environment} wallet has {dollars(after)} left. Top up so deliveries keep booking.", environment == "test",
         )
+        email("low_balance", business, {"environment": environment, "balance": after / 100})
     return record(wallet, "charge", -amount_cents, after, reference=reference, description="Delivery charge")
 
 
@@ -102,6 +109,15 @@ def insufficient_funds(wallet, needed_cents):
             f"A delivery costing {dollars(needed_cents)} couldn't be booked. Your {wallet.environment} wallet has "
             f"{dollars(wallet.balance_cents)}. Top up to continue.", test,
         )
+    from emails.sender import ONE_HOUR
+
+    email(
+        "booking_refused",
+        wallet.business,
+        {"environment": wallet.environment, "balance": wallet.balance_cents / 100, "needed": needed_cents / 100},
+        dedupe_key=wallet.environment,
+        once_per=ONE_HOUR,
+    )
     return ApiError(
         402,
         "insufficient_funds",
@@ -123,7 +139,7 @@ def charge_failed_after_all(transaction):
     record(wallet, "refund", -transaction.amount_cents, after, description="Booking failed, money returned")
 
 
-def refund(errand, why="Cancelled"):
+def refund(errand, why="Cancelled", send_email=True):
     """Give a cancelled stop's share back to the wallet. Only once, and only if it was paid from the wallet.
 
     Sets errand.wallet_refunded; the caller saves the errand.
@@ -144,6 +160,12 @@ def refund(errand, why="Cancelled"):
         f"{errand.reference or 'A delivery'}: {why}. The money went back to your wallet.", errand.test_mode,
         errand_id=str(errand.errand_id),
     )
+    if send_email:
+        email(
+            "refund",
+            errand.business,
+            {"amount": errand.price_cents / 100, "reference": errand.reference, "why": why, "balance": after / 100, "environment": environment_of(errand)},
+        )
     return transaction
 
 
@@ -159,6 +181,7 @@ def adjust(business, environment, amount_cents, reason):
         business, "wallet", f"{dollars(abs(amount_cents))} {sign} your wallet",
         f"By Aerrand: {reason}. Your {environment} balance is now {dollars(after)}.", environment == "test",
     )
+    email("balance_adjusted", business, {"amount": amount_cents / 100, "reason_text": reason, "balance": after / 100, "environment": environment})
     return transaction
 
 
@@ -184,6 +207,9 @@ def finish_top_up(top_up):
         top_up.business, "wallet", f"Wallet topped up: {dollars(top_up.amount_cents)}",
         f"Your {top_up.environment} balance is now {dollars(after)}.", top_up.environment == "test",
     )
+    from emails.sender import when
+
+    email("topup_receipt", top_up.business, {"amount": top_up.amount_cents / 100, "environment": top_up.environment, "balance": after / 100, "when": when()})
     return True
 
 

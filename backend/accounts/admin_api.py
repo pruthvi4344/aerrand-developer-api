@@ -188,4 +188,9 @@ class VerificationActionView(AdminView):
         verification.reviewed_by = request.user.username
         verification.reviewed_at = timezone.now()
         verification.save()  # approving also gives the business access (see BusinessVerification.save)
+
+        from emails import sender
+
+        kind = {"approve": "verification_approved", "reject": "verification_rejected", "request-info": "verification_more_info"}[action]
+        sender.to_business(kind, verification.user, {"business": verification.business_name, "message": verification.message_to_business})
         return Response(admin_verification_data(verification))
