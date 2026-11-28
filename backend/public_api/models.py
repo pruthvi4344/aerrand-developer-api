@@ -59,6 +59,8 @@ class Errand(models.Model):
     hst_cents = models.IntegerField()
     charge_total_cents = models.IntegerField()
     price_cents = models.IntegerField()
+    # What the Aerrander earns for the whole route, before tips (pricing.aerrander_payout). Same on every stop.
+    aerrander_payout_cents = models.IntegerField(default=0)
     payment_method = models.CharField(max_length=20, default="invoice")
     payment_email = models.CharField(max_length=255, blank=True)
     payment_status = models.BooleanField(default=False)
@@ -281,3 +283,18 @@ class WebhookReceipt(models.Model):
     class Meta:
         db_table = "showcase_webhook_receipts"
         ordering = ["-received_at"]
+
+
+class PricingSettings(models.Model):
+    """Prices an Aerrand admin changed in the admin console (pricing.SETTINGS has the launch values).
+
+    One row, name="current". Stored in `pricing_settings`.
+    """
+
+    name = models.CharField(max_length=20, unique=True, default="current")
+    values = models.JSONField(default=dict)  # only the changed ones, e.g. {"per_km_rate": "1.40"}
+    updated_by = models.CharField(max_length=150, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "pricing_settings"

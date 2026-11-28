@@ -166,7 +166,9 @@ export default function Checkout({ cart, onQuantity, onPlaced, onSettings }) {
                     <strong>{VEHICLE_NAMES[option.vehicle] || option.vehicle}</strong>
                     <small>
                       {!option.fits
-                        ? "Too small for this order"
+                        ? quote.requiresCargoVehicle && !option.cargo
+                          ? "Large items need a van or truck"
+                          : "Too small for this order"
                         : option.vehicle === quote.recommendedVehicle
                           ? "Suggested"
                           : "Fits"}

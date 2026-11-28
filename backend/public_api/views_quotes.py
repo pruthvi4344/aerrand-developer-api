@@ -11,7 +11,7 @@ from . import pricing, vehicles
 from .base import PublicView, get_body
 from .errors import validation_failed
 from .models import Quote
-from .service_areas import SERVICE_AREAS, SERVICE_AREAS_UPDATED_AT
+from .service_areas import SERVICE_AREAS, SERVICE_AREAS_UPDATED_AT, check_service_area
 from .shapes import iso
 from .validation import add, choice, coordinates, date_time, number, parcel_counts, parcel_size
 
@@ -67,8 +67,9 @@ class QuotesView(PublicView):
                 # Collect every mistake first, then send them all back together so the developer can fix them in one go.
         # Aerrand always works out the price itself. The business can never send its own price.
 
-        if not isinstance(raw_stops, list) or not 1 <= len(raw_stops) <= pricing.MAX_STOPS:
-            add(errors, "stops", f"Send 1 to {pricing.MAX_STOPS} stops.")
+        cap = pricing.stop_cap()  # 5 at launch; an admin can lower it (Admin > Pricing)
+        if not isinstance(raw_stops, list) or not 1 <= len(raw_stops) <= cap:
+            add(errors, "stops", f"Send 1 to {cap} stops.")
             raw_stops = []
         for i, raw in enumerate(raw_stops):
             stop = self.point(errors, f"stops[{i}]", raw)
@@ -80,10 +81,13 @@ class QuotesView(PublicView):
         if errors:
             raise validation_failed(errors)
 
+        # Addresses outside the service area are refused, never priced (pricing spec section 1).
+        check_service_area({"pickup": pickup, "stops": stops})
         result = pricing.route_quote(pickup, stops)
-        # A vehicle is optional. If one is sent, the parcels must fit in it. (It doesn't change the price yet.)
-        if vehicle and not vehicles.fits(vehicle, Decimal(str(result["totalCargoUnits"]))):
-            raise validation_failed({"vehicle_type": [f"These parcels need a {result['recommendedVehicle']} or bigger."]})
+        # A vehicle is optional. If one is sent, it must be able to take the load. (It doesn't change the price.)
+        units, needs_cargo = Decimal(str(result["totalCargoUnits"])), result["requiresCargoVehicle"]
+        if vehicle and not vehicles.fits(vehicle, units, needs_cargo):
+            raise validation_failed({"vehicle_type": [vehicles.why_not(vehicle, units, needs_cargo)]})
         return self.save(
             request,
             kind="route",
@@ -114,6 +118,7 @@ class QuotesView(PublicView):
         # Save the quote so the booking step can check it later.
         # Money is stored in cents (whole numbers) to avoid rounding mistakes.
 
+        check_service_area({"pickup": pickup, "stops": [dropoff]})  # never price outside the service area
         result = pricing.parcel_quote(pickup, dropoff, size, priority, declared_value, when)
        
         # A booking pays the fees plus tax. The held item value (escrow) isn't part of the delivery price.

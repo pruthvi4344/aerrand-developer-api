@@ -13,6 +13,7 @@ const NAV = [
   { to: '/admin/businesses', label: 'Businesses', icon: 'aerrands' },
   { to: '/admin/payments', label: 'Invoices', icon: 'receipt' },
   { to: '/admin/wallets', label: 'Wallets', icon: 'wallet' },
+  { to: '/admin/pricing', label: 'Pricing', icon: 'tag' },
   { to: '/admin/drivers', label: 'Drivers', icon: 'truck' },
   { to: '/admin/api-usage', label: 'API usage', icon: 'logs' },
   { to: '/admin/emails', label: 'Emails', icon: 'mail' },

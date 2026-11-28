@@ -7,16 +7,16 @@ from decimal import Decimal
 from django.utils import timezone
 from rest_framework.response import Response
 
-from . import lifecycle, wallet
+from . import lifecycle, pricing, wallet
 from .base import PublicView, get_body, get_own_errand, save_response, saved_response
 from .errors import ApiError, validation_failed
 from .events import emit_event
 from .notifications import notify
 from .models import Errand, Quote
-from .pricing import MAX_STOPS, haversine_km
-from .service_areas import find_area, nearest_area
+from .pricing import haversine_km
+from .service_areas import check_service_area
 from .shapes import full_errand, iso, route, single_errand
-from .vehicles import CARGO_UNITS, fits, recommended_vehicle, too_big_for_every_vehicle
+from .vehicles import CARGO_UNITS, fits, recommended_vehicle, too_big_for_every_vehicle, why_not
 from .validation import (
     DROPOFF_PREFERENCES,
     PAYMENT_METHODS,
@@ -99,8 +99,9 @@ def check_create_body(body):
             data["stops"] = [stop]
     else:
         raw_stops = body.get("dropoffs")
-        if not isinstance(raw_stops, list) or not 1 <= len(raw_stops) <= MAX_STOPS:
-            add(errors, "dropoffs", f"Send 1 to {MAX_STOPS} stops.")
+        cap = pricing.stop_cap()  # 5 at launch; an admin can lower it (Admin > Pricing)
+        if not isinstance(raw_stops, list) or not 1 <= len(raw_stops) <= cap:
+            add(errors, "dropoffs", f"Send 1 to {cap} stops.")
             raw_stops = []
         for i, raw in enumerate(raw_stops):
             stop = location(errors, f"dropoffs[{i}]", raw, "dropoff")
@@ -167,23 +168,34 @@ def check_matches_quote(quote, data):
             raise validation_failed({"quote_id": [f"The {name} address doesn't match the quote. Get a new quote."]})
 
 
-def booked_cargo_units(quote, data):
-    """How much space the booked parcels take (see vehicles.py), worked out from the quote."""
+def booked_load(quote, data):
+    """(cargo units, needs a cargo vehicle) for the booked parcels, worked out from the quote (see vehicles.py)."""
     if quote.kind == "route":
-        return Decimal(str(quote.response["totalCargoUnits"]))
+        return Decimal(str(quote.response["totalCargoUnits"])), bool(quote.response.get("requiresCargoVehicle"))
     # A parcel quote prices one parcel size; the booking may say how many there are.
     quantity = (data["parcel"] or {}).get("quantity") or 1
-    return CARGO_UNITS[quote.response["size_category"]] * quantity
+    size = quote.response["size_category"]
+    bulky = quantity if size in pricing.BULKY_SIZES else 0
+    return CARGO_UNITS[size] * quantity, bulky >= pricing.settings_values()["bulky_vehicle_threshold"]
 
 
-def choose_vehicle(requested, units):
-    """The vehicle the business asked for, if the parcels fit. With none asked for, the recommended one."""
-    smallest = recommended_vehicle(units)
+def choose_vehicle(requested, units, needs_cargo):
+    """The vehicle the business asked for, if it can take the load. With none asked for, the recommended one."""
     if not requested:
-        return smallest
-    if not fits(requested, units):
-        raise validation_failed({"vehicle_type": [f"These parcels need a {smallest} or bigger."]})
+        return recommended_vehicle(units, needs_cargo)
+    if not fits(requested, units, needs_cargo):
+        raise validation_failed({"vehicle_type": [why_not(requested, units, needs_cargo)]})
     return requested
+
+
+def payout_cents(quote):
+    """The Aerrander's pay for this route (pricing spec section 6), from the quote's numbers."""
+    r = quote.response
+    if quote.kind == "route":
+        price, stops, km = r["routePrice"], r["stopCount"], r["routeKm"]
+    else:
+        price, stops, km = r["deliveryFee"], 1, r["distanceKm"]  # Aerrand Guard isn't delivery work
+    return pricing.cents(pricing.aerrander_payout(price, stops, km, pricing.settings_values()))
 
 
 def booking_timeline(paid_now):
@@ -193,31 +205,6 @@ def booking_timeline(paid_now):
     if paid_now:
         timeline.append({"at": at, "state": "PAYMENT_CONFIRMED", "status": "pending"})
     return timeline
-
-
-def check_service_area(data):
-    """Every address must be inside a city Aerrand serves. Otherwise 412 service_area_unavailable."""
-    def inside(place):
-        area = find_area(place["lat"], place["lng"])
-        return {"inside": area is not None, "city": area["slug"] if area else None}
-
-    pickup = inside(data["pickup"])
-    dropoffs = [inside(stop) for stop in data["stops"]]
-    if pickup["inside"] and all(d["inside"] for d in dropoffs):
-        return
-
-    if not pickup["inside"]:
-        where, outside = "the pickup", data["pickup"]
-    else:
-        number_outside = next(i for i, d in enumerate(dropoffs) if not d["inside"])
-        where, outside = f"drop-off #{number_outside + 1}", data["stops"][number_outside]
-    area, km = nearest_area(outside["lat"], outside["lng"])
-    nearest = None
-    message = f"Aerrand isn't available at {where} yet."
-    if area:
-        nearest = {"slug": area["slug"], "name": area["name"], "province": area["province"], "distanceKm": round(km, 1)}
-        message += f" The closest city we serve is {area['name']} ({round(km)} km away)."
-    raise ApiError(412, "service_area_unavailable", message, {"pickup": pickup, "dropoffs": dropoffs, "nearestCity": nearest})
 
 
 class CreateErrandView(PublicView):
@@ -234,10 +221,10 @@ class CreateErrandView(PublicView):
         if len(data["stops"]) > 1 and quote.kind != "route":
             raise validation_failed({"quote_id": ["A route with several drop-offs needs a route quote (stops)."]})
         check_matches_quote(quote, data)
-        units = booked_cargo_units(quote, data)
+        units, needs_cargo = booked_load(quote, data)
         if too_big_for_every_vehicle(units):
             raise ApiError(400, "route_over_capacity", "This load is more than our biggest vehicle can carry. Split it into two bookings.")
-        data["vehicle_type"] = choose_vehicle(data["vehicle_type"], units)
+        data["vehicle_type"] = choose_vehicle(data["vehicle_type"], units, needs_cargo)
         check_service_area(data)
 
         paying_by_wallet = data["payment_method"] == "wallet"
@@ -285,6 +272,7 @@ class CreateErrandView(PublicView):
         stop_count = len(data["stops"])
         batch_id = uuid.uuid4() if stop_count > 1 else None
         prices = split_price(quote.charge_total_cents, stop_count)
+        payout = payout_cents(quote)
         pickup = with_id(data["pickup"])
         distance = quote.response.get("routeKm", quote.response.get("distanceKm"))
 
@@ -322,6 +310,7 @@ class CreateErrandView(PublicView):
                     hst_cents=quote.hst_cents,
                     charge_total_cents=quote.charge_total_cents,
                     price_cents=prices[index],
+                    aerrander_payout_cents=payout,
                     payment_method=data["payment_method"],
                     payment_email=data["payment_email"],
                 )

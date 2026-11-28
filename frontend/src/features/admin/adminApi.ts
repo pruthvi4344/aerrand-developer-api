@@ -380,6 +380,7 @@ export interface BusinessDelivery {
   stops: number;
   total: number;
   price: number;
+  payout: number; // the Aerrander's pay for the whole route, before tips (0 for bookings made before the pricing spec)
   paymentMethod: string;
   paid: boolean;
   refunded: boolean;
@@ -512,3 +513,36 @@ export const listEmailTemplates = (): Promise<EmailTemplate[]> => adminFetch('/v
 export const getEmailPreview = (kind: string): Promise<EmailPreview> => adminFetch(`/v1/admin/emails/previews/${kind}/`);
 export const sendEmailSample = (kind: string): Promise<{ status: EmailStatus; to: string; detail: string | null }> =>
   adminFetch(`/v1/admin/emails/previews/${kind}/send/`, 'POST', {});
+
+/* ---------------- Pricing (Pricing Engine Spec v2.0) ---------------- */
+
+export interface PricingSetting {
+  key: string;
+  label: string;
+  group: string;
+  kind: 'money' | 'rate' | 'km' | 'count'; // rate: 0.67 means 67%
+  value: number;
+  default: number;
+  changed: boolean;
+  min: number;
+  max: number;
+  help: string;
+}
+
+export interface PricingPage {
+  settings: PricingSetting[];
+  example: {
+    description: string;
+    lines: { label: string; amount: number }[];
+    routePrice: number;
+    hst: number;
+    chargeTotal: number;
+    aerranderPayout: number;
+  };
+  updatedBy: string | null;
+  updatedAt: string | null;
+}
+
+export const getPricing = (): Promise<PricingPage> => adminFetch('/v1/admin/pricing/');
+export const savePricing = (values: Record<string, number>): Promise<PricingPage> => adminFetch('/v1/admin/pricing/', 'PATCH', { values });
+export const resetPricing = (): Promise<PricingPage> => adminFetch('/v1/admin/pricing/', 'PATCH', { reset: true });

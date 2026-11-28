@@ -406,3 +406,40 @@ button.adm-stat-link:hover { border-color: var(--lav-300); }
   .adm-email-list { position: static; }
   .adm-email-frame { height: 640px; }
 }
+
+/* ---------------- Pricing page ---------------- */
+.adm-pricing { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; align-items: start; }
+.adm-pricing-groups { display: grid; gap: 16px; min-width: 0; }
+.adm-pricing-rows { display: grid; }
+.adm-pricing-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 0; border-top: 1px solid var(--line); cursor: text; }
+.adm-pricing-row:first-child { border-top: 0; padding-top: 0; }
+.adm-pricing-label { display: grid; gap: 3px; min-width: 0; }
+.adm-pricing-label strong { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 0.92rem; }
+.adm-pricing-label small { color: var(--muted); font-size: 0.8rem; }
+.adm-pricing-input { display: inline-flex; align-items: center; gap: 6px; flex: none; padding: 0 10px; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
+.adm-pricing-input:focus-within { border-color: var(--purple); box-shadow: 0 0 0 3px var(--lav-100); }
+.adm-pricing-input i { font-style: normal; color: var(--muted); font-weight: 600; font-size: 0.85rem; }
+.adm-pricing-input input { width: 84px; border: 0; padding: 9px 0; font: 700 0.95rem var(--sans); text-align: right; background: none; outline: none; font-variant-numeric: tabular-nums; }
+.adm-pricing-row.is-bad .adm-pricing-input { border-color: #d64545; box-shadow: 0 0 0 3px #fde4e4; }
+.adm-pricing-side { display: grid; gap: 16px; position: sticky; top: 76px; }
+.adm-pricing-example > p { margin: 0 0 12px; font-size: 0.85rem; }
+.adm-pricing-example dl { margin: 0; display: grid; gap: 7px; }
+.adm-pricing-example dl div { display: flex; justify-content: space-between; gap: 12px; font-size: 0.9rem; font-variant-numeric: tabular-nums; }
+.adm-pricing-example dt { color: var(--muted); }
+.adm-pricing-example dd { margin: 0; font-weight: 600; }
+.adm-pricing-example .is-sum { padding-top: 8px; border-top: 1px solid var(--line); }
+.adm-pricing-example .is-total { padding-top: 8px; border-top: 1px solid var(--line); font-size: 1rem; }
+.adm-pricing-example .is-total dt, .adm-pricing-example .is-total dd { color: inherit; font-weight: 800; }
+.adm-pricing-example .is-payout { margin-top: 6px; padding: 8px 10px; border-radius: 10px; background: #eefaf3; color: #145c35; }
+.adm-pricing-example .is-payout dt { color: inherit; }
+.adm-pricing-save { display: grid; gap: 10px; }
+.adm-pricing-save p { margin: 0; font-size: 0.9rem; }
+.adm-pricing-buttons { display: flex; justify-content: flex-end; gap: 8px; }
+@media (max-width: 1000px) {
+  .adm-pricing { grid-template-columns: minmax(0, 1fr); }
+  .adm-pricing-side { position: static; order: -1; }
+}
+@media (max-width: 520px) {
+  .adm-pricing-row { flex-direction: column; align-items: stretch; }
+  .adm-pricing-input input { width: 100%; }
+}

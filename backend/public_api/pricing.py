@@ -1,6 +1,21 @@
-"""All quote maths for POST /v1/quotes. Money is worked out with Decimal and rounded to cents.
+"""All quote maths for POST /v1/quotes, following Aerrand's Pricing Engine Specification v2.0.
 
-Distance is the driving distance from OSRM (routing.py), or a straight line if OSRM is down.
+    Route price (before tax) = drop bases + distance charge + size add-ons + parcel handling
+    HST (13%) is added on top. There is no time-based charge.
+
+    Drop bases       $8.00 for the first stop (the trip base), $3.50 for each extra stop
+    Distance charge  MAX(0, route_km - 3) x $1.25, on the driving route pickup -> last stop
+    Size add-ons     per parcel: Small $0, Medium $2, Large $18, XL $35
+    Parcel handling  the first 4 parcels at a stop are included, $0.50 for each one after that
+
+    Aerrander payout = MAX(67% x route price, $3.25 x stops + $0.80 x route_km)   (tips not included)
+    A route with 2 or more Large/XL parcels needs a cargo vehicle (see vehicles.py).
+
+Every number lives in SETTINGS. An Aerrand admin can change them in the admin console
+(Admin > Pricing) without a deploy; the changes are saved in the `pricing_settings` collection.
+
+Money is worked out with Decimal and rounded to cents. Distance is the driving distance from
+OSRM (routing.py), or a straight line if OSRM is down.
 """
 
 from decimal import ROUND_HALF_UP, Decimal
@@ -11,28 +26,58 @@ from .routing import road_km
 from .routing import straight_line_km as haversine_km  # noqa: F401  (other files import it from here)
 
 # ---------------------------------------------------------------------------
-# PLACEHOLDER - confirm real numbers with Aerrand.
-# The route numbers reproduce the example in the Aerrand API document (2 stops, 9.84 km -> $24.92).
+# Settings (spec section 10). kind: "money" (dollars), "rate" (0.67 = 67%), "km" or "count".
 # ---------------------------------------------------------------------------
-HST_RATE = Decimal("0.13")
+SETTINGS = [
+    # key, label, kind, launch value, (lowest, highest) allowed, help text
+    ("trip_base", "Trip base (first stop)", "money", "8.00", (0, 100), "Charged once per route."),
+    ("drop_base", "Each extra stop", "money", "3.50", (0, 100), "Added for stops 2 to 5."),
+    ("free_km", "Free distance", "km", "3", (0, 50), "Taken off the route distance before the per-km rate."),
+    ("per_km_rate", "Per km", "money", "1.25", (0, 20), "Charged on the driving route only, not per stop."),
+    ("size_addon_small", "Small parcel", "money", "0.00", (0, 200), "Add-on per parcel."),
+    ("size_addon_medium", "Medium parcel", "money", "2.00", (0, 200), "Add-on per parcel."),
+    ("size_addon_large", "Large parcel (bulky)", "money", "18.00", (0, 200), "Add-on per parcel."),
+    ("size_addon_xl", "XL parcel (bulky)", "money", "35.00", (0, 200), "Add-on per parcel."),
+    ("included_parcels", "Parcels included per stop", "count", "4", (0, 50), "Counted per stop, not per route."),
+    ("handling_fee", "Each extra parcel at a stop", "money", "0.50", (0, 20), "Only for parcels past the included count."),
+    ("stop_cap", "Most stops per route", "count", "5", (1, 5), "Bookings with more stops are refused."),
+    ("bulky_vehicle_threshold", "Bulky parcels that need a cargo vehicle", "count", "2", (1, 50), "Large and XL parcels counted across the whole route."),
+    ("aerrander_split_rate", "Aerrander share", "rate", "0.67", (0, 1), "Share of the price before tax."),
+    ("payout_per_stop", "Payout floor per stop", "money", "3.25", (0, 50), "Floor = per stop x stops + per km x route km."),
+    ("payout_per_km", "Payout floor per km", "money", "0.80", (0, 20), "The higher of the share and the floor is paid."),
+    ("hst_rate", "HST", "rate", "0.13", (0, 1), "Added to the route price."),
+]
+SETTING_KEYS = [s[0] for s in SETTINGS]
+DEFAULTS = {s[0]: s[3] for s in SETTINGS}
 
-# Route quote (one pickup, 1-5 stops)
-FIRST_STOP_BASE = Decimal("6.00")
-EXTRA_STOP_BASE = Decimal("5.50")
-FREE_KM = Decimal("3.0")
-PRICE_PER_KM = Decimal("1.25")
-SIZE_ADD_ON = {"small": Decimal("0.00"), "medium": Decimal("2.00"), "large": Decimal("4.00"), "xl": Decimal("8.00")}
-PARCELS_INCLUDED_PER_STOP = 4
-HANDLING_FEE_PER_EXTRA_PARCEL = Decimal("1.00")
-VAN_VOLUME_SURCHARGE = Decimal("10.00")
-MAX_STOPS = 5
+PARCEL_SIZES = ["small", "medium", "large", "xl"]
+BULKY_SIZES = ["large", "xl"]  # spec section 4.3: the "Bulky" class
 
-# Parcel quote (one pickup -> one drop-off)
-PARCEL_BASE = Decimal("6.00")
-PARCEL_PRICE_PER_KM = Decimal("0.825")
-PARCEL_SIZE_ADD_ON = {"small": Decimal("0.00"), "medium": Decimal("2.00"), "large": Decimal("4.00"), "xl": Decimal("8.00")}
-RUSH_HOUR_SURCHARGE = Decimal("1.00")  # 7-9 am and 4-6 pm, Windsor time
-NIGHT_SURCHARGE = Decimal("2.00")  # 10 pm - 6 am, Windsor time
+
+def settings_values():
+    """The current settings: the launch values, with anything an admin changed on top."""
+    from .models import PricingSettings  # imported here: models.py doesn't need this file
+
+    saved = PricingSettings.objects.filter(name="current").first()
+    changed = saved.values if saved else {}
+    result = {}
+    for key, _, kind, default, *_ in SETTINGS:
+        value = changed.get(key, default)
+        result[key] = int(value) if kind == "count" else Decimal(str(value))
+    return result
+
+
+def stop_cap():
+    return settings_values()["stop_cap"]
+
+
+# ---------------------------------------------------------------------------
+# The two things the rest of the API still reads as constants
+# ---------------------------------------------------------------------------
+MAX_STOPS = 5  # the most stop_cap can ever be (the API document allows 1-5 stops)
+
+# Parcel quotes (one pickup -> one drop-off, Aerrand API document section 11): Aerrand Guard and
+# the priority option aren't in the pricing spec, so they stay as they were.
 PRIORITY_MULTIPLIER = Decimal("1.25")
 AVERAGE_SPEED_KMH = 30
 # Aerrand Guard fee by declared value: (up to this value, band name, fee)
@@ -41,8 +86,6 @@ GUARD_HIGH_FEE = Decimal("25.00")
 # Weight in pounds -> size tier, when the size is sent as a number
 WEIGHT_LIMITS_LBS = [(5, "small"), (15, "medium"), (30, "large")]
 LOCAL_TIME = ZoneInfo("America/Toronto")
-
-PARCEL_SIZES = ["small", "medium", "large", "xl"]
 
 
 def money(value):
@@ -61,67 +104,98 @@ def size_from_weight(pounds):
     return "xl"
 
 
-def route_quote(pickup, stops):
-    """Price one pickup and 1-5 stops. stops = [{"lat", "lng", "parcels": {"small": 2, ...}}]."""
-    # Distance: pickup -> stop 1 -> stop 2 -> ... in the order given.
-    points = [pickup] + stops
-    km = road_km(points)  # driving distance (OSRM), or straight line if OSRM is down
-    route_km = Decimal(str(round(km, 2)))
+# ---------------------------------------------------------------------------
+# The formulas (spec sections 4, 5, 6 and 9). Pure maths: no database, no maps.
+# ---------------------------------------------------------------------------
 
+
+def price_route(stop_parcels, route_km, s):
+    """Price a route. stop_parcels = one {"small": 2, "large": 1} per stop; s = settings_values().
+
+    Returns every line of the price, in Decimal dollars.
+    """
+    route_km = Decimal(str(route_km))
+    stop_count = len(stop_parcels)
+
+    drop_base_total = s["trip_base"] + (stop_count - 1) * s["drop_base"]
+    distance_charge = max(Decimal("0"), route_km - s["free_km"]) * s["per_km_rate"]
+    size_addon_total = Decimal("0")
+    handling_total = Decimal("0")
     total_parcels = 0
-    size_add_on = Decimal("0")
-    handling = Decimal("0")
-    for stop in stops:
-        stop_parcels = 0
-        for size, count in stop["parcels"].items():
-            stop_parcels += count
-            size_add_on += SIZE_ADD_ON[size] * count
-        total_parcels += stop_parcels
-        handling += max(0, stop_parcels - PARCELS_INCLUDED_PER_STOP) * HANDLING_FEE_PER_EXTRA_PARCEL
+    bulky_parcels = 0
+    for parcels in stop_parcels:
+        at_this_stop = sum(parcels.values())
+        total_parcels += at_this_stop
+        bulky_parcels += sum(parcels.get(size, 0) for size in BULKY_SIZES)
+        size_addon_total += sum((s[f"size_addon_{size}"] * count for size, count in parcels.items()), Decimal("0"))
+        handling_total += max(0, at_this_stop - s["included_parcels"]) * s["handling_fee"]
 
-    drop_base = FIRST_STOP_BASE + EXTRA_STOP_BASE * (len(stops) - 1)
-    distance_charge = max(Decimal("0"), route_km - FREE_KM) * PRICE_PER_KM
-    # How much space the parcels need, and the smallest vehicle they fit in (see vehicles.py).
-    units = sum((vehicles.cargo_units(stop["parcels"]) for stop in stops), Decimal("0"))
-    recommended = vehicles.recommended_vehicle(units) or vehicles.OFFERED_VEHICLES[-1]
-    requires_cargo_vehicle = not vehicles.fits("car", units)
-    volume_surcharge = VAN_VOLUME_SURCHARGE if requires_cargo_vehicle else Decimal("0")
-
-    route_price = money(drop_base) + money(distance_charge) + money(size_add_on) + money(handling) + money(volume_surcharge)
-    hst = money(route_price * HST_RATE)
-    charge_total = route_price + hst
-
+    lines = {
+        "drop_base_total": money(drop_base_total),
+        "distance_charge": money(distance_charge),
+        "size_addon_total": money(size_addon_total),
+        "handling_total": money(handling_total),
+    }
+    route_price = sum(lines.values(), Decimal("0"))
+    tax_total = money(route_price * s["hst_rate"])
     return {
-        "currency": "CAD",
-        "stopCount": len(stops),
-        "totalParcels": total_parcels,
-        "routeKm": float(route_km),
-        "dropBaseTotal": float(money(drop_base)),
-        "distanceCharge": float(money(distance_charge)),
-        "sizeAddOnTotal": float(money(size_add_on)),
-        "handlingTotal": float(money(handling)),
-        "volumeSurcharge": float(money(volume_surcharge)),
-        "routePrice": float(route_price),
-        "hstRate": float(HST_RATE),
-        "hst": float(hst),
-        "chargeTotal": float(charge_total),
-        "amount_cents": cents(charge_total),
-        "recommendedVehicle": recommended,
-        "requiresCargoVehicle": requires_cargo_vehicle,
-        "totalCargoUnits": float(units),
-        "overVanCapacity": not vehicles.fits("van", units),
-        "vehicleOptions": vehicles.vehicle_options(units),
+        **lines,
+        "stop_count": stop_count,
+        "route_km": route_km,
+        "total_parcels": total_parcels,
+        "bulky_parcels": bulky_parcels,
+        "route_price": route_price,
+        "tax_total": tax_total,
+        "charge_total": route_price + tax_total,
+        "requires_cargo_vehicle": bulky_parcels >= s["bulky_vehicle_threshold"],
     }
 
 
-def time_surcharge(when):
-    """('rush' | 'night' | None, rush amount, night amount) for a delivery at this time."""
-    hour = when.astimezone(LOCAL_TIME).hour
-    if 7 <= hour < 9 or 16 <= hour < 18:
-        return "rush", RUSH_HOUR_SURCHARGE, Decimal("0")
-    if hour >= 22 or hour < 6:
-        return "night", Decimal("0"), NIGHT_SURCHARGE
-    return None, Decimal("0"), Decimal("0")
+def aerrander_payout(route_price, stop_count, route_km, s):
+    """What the Aerrander earns for a route, before tips: the 67% share or the floor, whichever is higher."""
+    share = Decimal(str(route_price)) * s["aerrander_split_rate"]
+    floor = s["payout_per_stop"] * stop_count + s["payout_per_km"] * Decimal(str(route_km))
+    return money(max(share, floor))
+
+
+# ---------------------------------------------------------------------------
+# Quotes
+# ---------------------------------------------------------------------------
+
+
+def route_quote(pickup, stops):
+    """Price one pickup and 1-5 stops. stops = [{"lat", "lng", "parcels": {"small": 2, ...}}]."""
+    s = settings_values()
+    # Distance: pickup -> stop 1 -> stop 2 -> ... in the order given.
+    km = road_km([pickup] + stops)  # driving distance (OSRM), or straight line if OSRM is down
+    p = price_route([stop["parcels"] for stop in stops], round(km, 2), s)
+
+    # How much space the parcels need, and the smallest vehicle they fit in (see vehicles.py).
+    units = sum((vehicles.cargo_units(stop["parcels"]) for stop in stops), Decimal("0"))
+    needs_cargo = p["requires_cargo_vehicle"]
+    recommended = vehicles.recommended_vehicle(units, needs_cargo) or vehicles.OFFERED_VEHICLES[-1]
+
+    return {
+        "currency": "CAD",
+        "stopCount": p["stop_count"],
+        "totalParcels": p["total_parcels"],
+        "bulkyParcels": p["bulky_parcels"],
+        "routeKm": float(p["route_km"]),
+        "dropBaseTotal": float(p["drop_base_total"]),
+        "distanceCharge": float(p["distance_charge"]),
+        "sizeAddOnTotal": float(p["size_addon_total"]),
+        "handlingTotal": float(p["handling_total"]),
+        "routePrice": float(p["route_price"]),
+        "hstRate": float(s["hst_rate"]),
+        "hst": float(p["tax_total"]),
+        "chargeTotal": float(p["charge_total"]),
+        "amount_cents": cents(p["charge_total"]),
+        "recommendedVehicle": recommended,
+        "requiresCargoVehicle": needs_cargo,
+        "totalCargoUnits": float(units),
+        "overVanCapacity": not vehicles.fits("van", units),
+        "vehicleOptions": vehicles.vehicle_options(units, needs_cargo),
+    }
 
 
 def guard_fee(declared_value):
@@ -135,21 +209,23 @@ def guard_fee(declared_value):
 
 
 def parcel_quote(pickup, dropoff, size, priority, declared_value, when):
-    """Price one pickup -> one drop-off. size is a tier name; when is the delivery time (datetime)."""
-    km = Decimal(str(round(road_km([pickup, dropoff]), 2)))
-    distance_add_on = money(km * PARCEL_PRICE_PER_KM)
-    size_add_on = PARCEL_SIZE_ADD_ON[size]
-    label, rush, night = time_surcharge(when)
-    time_add_on = Decimal("0")  # PLACEHOLDER - no time-based add-on yet
+    """Price one pickup -> one drop-off (a Single Dispatch: the route formula with one stop and one parcel).
 
-    delivery_fee = PARCEL_BASE + distance_add_on + size_add_on + rush + night + time_add_on
+    `when` is accepted for the API shape but no longer changes the price: the spec has no time-based charge.
+    """
+    s = settings_values()
+    km = Decimal(str(round(road_km([pickup, dropoff]), 2)))
+    p = price_route([{size: 1}], km, s)
+    distance_add_on = p["distance_charge"]
+    size_add_on = p["size_addon_total"]
+
+    delivery_fee = p["route_price"]
     if priority:
-        delivery_fee = delivery_fee * PRIORITY_MULTIPLIER
-    delivery_fee = money(delivery_fee)
+        delivery_fee = money(delivery_fee * PRIORITY_MULTIPLIER)
 
     band, guard = guard_fee(declared_value)
     item_value_held = money(declared_value or 0)
-    hst = money((delivery_fee + guard) * HST_RATE)  # the held item value is escrow, not taxed
+    hst = money((delivery_fee + guard) * s["hst_rate"])  # the held item value is escrow, not taxed
     total = delivery_fee + guard + hst + item_value_held
 
     return {
@@ -160,21 +236,22 @@ def parcel_quote(pickup, dropoff, size, priority, declared_value, when):
         "deliveryFee": float(delivery_fee),
         "guardFee": float(guard),
         "itemValueHeld": float(item_value_held),
-        "hstRate": float(HST_RATE),
+        "hstRate": float(s["hst_rate"]),
         "hst": float(hst),
         "totalDueAtBooking": float(total),
         "amount_cents": cents(total),
+        "requiresCargoVehicle": p["requires_cargo_vehicle"],
         "breakdown": {
-            "base": float(PARCEL_BASE),
+            "base": float(p["drop_base_total"]),
             "distanceAddOn": float(distance_add_on),
             "sizeAddOn": float(size_add_on),
-            "surchargeLabel": label,
-            "rushHourSurcharge": float(rush),
-            "nightSurcharge": float(night),
-            "timeAddOn": float(time_add_on),
+            # Kept so the response keeps the shape in Aerrand's API document; always 0 now.
+            "surchargeLabel": None,
+            "rushHourSurcharge": 0.0,
+            "nightSurcharge": 0.0,
+            "timeAddOn": 0.0,
             "priorityMultiplierApplied": bool(priority),
             "guardActive": band is not None,
             "guardValueBand": band,
         },
     }
-

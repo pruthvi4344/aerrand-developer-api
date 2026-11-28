@@ -272,6 +272,7 @@ const PATHS: Record<string, string> = {
   receipt: 'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6M9 16h3',
   phone: 'M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zM11 18h2',
   mail: 'M3 6h18v12H3zM3 7l9 6 9-6',
+  tag: 'M3 12V4h8l10 10-8 8zM7.5 8.5h.01',
 };
 
 export function Icon({ name }: { name: keyof typeof PATHS | string }) {
