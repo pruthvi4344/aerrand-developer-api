@@ -399,6 +399,7 @@ function DeliveriesTab({ b }: { b: BusinessDetail }) {
                   </td>
                   <td data-label="Total" className="db-num">
                     {money(d.total)}
+                    {d.payout > 0 && <small className="db-sub">Driver {money(d.payout)}</small>}
                   </td>
                   <td className="db-row-actions">
                     <a className="db-btn db-btn--ghost db-btn--sm" href={`/track/${d.id}`} target="_blank" rel="noreferrer">

@@ -31,6 +31,7 @@ def delivery_row(e):
         "stops": e.batch_size or 1,
         "total": e.charge_total_cents / 100,
         "price": e.price_cents / 100,
+        "payout": e.aerrander_payout_cents / 100,  # the Aerrander's pay for the whole route, before tips
         "paymentMethod": e.payment_method,
         "paid": e.payment_status,
         "refunded": e.wallet_refunded,

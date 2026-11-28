@@ -50,6 +50,26 @@ In simple steps:
 5. A driver accepts the job, picks up the item, and delivers it.
 6. At each step, Aerrand sends an automatic message (a **webhook**) to the business, like "driver accepted" or "delivered."
 
+## How the price is worked out
+
+Prices follow Aerrand's **Pricing Engine Specification v2.0**. All amounts are in CAD.
+
+| Part | Rule |
+|---|---|
+| Drop bases | $8.00 for the first stop, $3.50 for each extra stop (up to 5 stops) |
+| Distance | The first 3 km are free, then $1.25 per km of the driving route |
+| Parcel size | Per parcel: Small $0, Medium $2, Large $18, XL $35 |
+| Handling | 4 parcels per stop are included, then $0.50 for each extra parcel |
+| Tax | 13% HST on top |
+
+Example from the spec: 4 stops, 16 km, one Medium parcel per stop = $42.75 + $5.56 HST = **$48.31**.
+
+- A route with **2 or more Large/XL parcels** needs a van or truck.
+- The **Aerrander earns** the higher of 67% of the price (before tax) or $3.25 per stop + $0.80 per km. Tips are not included.
+- Addresses outside Windsor are refused and never priced.
+- Every number can be changed by an Aerrand admin in **Admin > Pricing**, without a new deploy.
+- Cancellation fees will follow Aerrand's Cancellation & Modification Specification. Until we have it, a cancelled delivery is refunded in full.
+
 ## Main features
 
 | Feature | What it means in simple words |
@@ -119,11 +139,55 @@ We work in **1-week sprints**.
 
 ## How to run the project
 
-> 🚧 **Coming soon.** Setup steps will be added once the first version is ready.
+You need **Python 3.12+**, **Node.js 20.12+** and a **MongoDB Atlas** connection string. Use three terminals.
+
+**1. Backend (API) on port 8000**
+
+```
+cd backend
+python -m venv .venv
+.venv\Scripts\activate            # Mac/Linux: source .venv/bin/activate
+pip install -r requirements.txt
+copy .env.example .env             # fill in MONGODB_URI and the secrets (see the comments in the file)
+python manage.py migrate
+python manage.py create_admin admin "YourStrongPassword" --name "Your Name"
+python manage.py runserver 8000
+```
+
+**2. Dashboard and admin console on port 5173**
+
+```
+cd frontend
+npm install
+npm run dev
+```
+
+**3. Demo store on port 5174 (optional)**
+
+```
+cd demo-store
+npm install
+npm run dev
+```
+
+Then open http://localhost:5173 (business dashboard), http://localhost:5173/admin (admin console), http://localhost:5173/driver (driver app) and http://localhost:5174 (demo store).
+
+**Live version:** dashboard https://aerrand-api.netlify.app · API https://aerrand-developer-api.onrender.com/v1
+
+## How to test
+
+```
+cd backend
+python manage.py test
+```
+
+The backend has 135+ automated tests (API keys, quotes and pricing, booking, wallet, webhooks, emails, admin pages). For a step-by-step manual test of the API with curl, see [docs/API_TESTING.md](docs/API_TESTING.md). The full user manual is in [docs/Final-Report-Group9.pdf](docs/Final-Report-Group9.pdf) (Part B).
 
 ## Status
 
-🟡 **In progress.** We are in Sprint 1, setting up the project.
+✅ **Complete.** Delivered to Aerrand Technologies on November 27, 2026.
+
+Everything is built, tested and deployed.
 
 ---
 

@@ -122,7 +122,8 @@ curl -s -X POST $API/errands/$ERRAND/cancel \
 | Leave out the `Authorization` header | `401 invalid_api_key` |
 | Use a key without "Create and update aerrands" to book | `403 insufficient_scope` |
 | Book with a quote older than 15 minutes | `409 quote_expired` |
-| Put the drop-off in Toronto (`"lat":"43.6532","lng":"-79.3832"`) | `412 service_area_unavailable` |
+| Ask for a quote with the drop-off in Toronto (`"lat":"43.6532","lng":"-79.3832"`) | `412 service_area_unavailable` (it is never priced) |
+| Quote 2 Large parcels with `"vehicle_type":"car"` | `400 validation_failed` (they need a van or truck) |
 | Send `"lat":"0","lng":"0"` | `400 validation_failed` |
 | Cancel the same errand twice | `409 cancel_not_allowed` |
 | Book when the wallet has less than the price (try a live key with an empty live wallet) | `402 insufficient_funds` |

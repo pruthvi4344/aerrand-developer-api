@@ -164,9 +164,11 @@ class DataRuleTests(PublicApiTestCase):
         self.assertNotIn("price", text)
 
     def test_address_outside_service_area_is_412(self):
-        quote_id = self.quote(dropoff=TORONTO)
-        response = self.client.post("/v1/errands", booking(quote_id, dropoff=TORONTO), format="json")
+        # Never priced (Pricing Engine Spec v2.0, section 1): the quote itself is refused.
+        body = {"pickup": PICKUP, "stops": [{**TORONTO, "parcels": {"small": 1}}]}
+        response = self.client.post("/v1/quotes", body, format="json")
         self.assertEqual(response.status_code, 412)
+        self.assertNotIn("routePrice", str(response.data))
         self.assertEqual(response.data["error"]["code"], "service_area_unavailable")
         self.assertFalse(response.data["error"]["details"]["dropoffs"][0]["inside"])
         self.assertEqual(response.data["error"]["details"]["nearestCity"]["slug"], "windsor")
@@ -292,7 +294,8 @@ class VehicleTests(PublicApiTestCase):
         response = self.client.post("/v1/errands", booking(quote_id, vehicle_type="scooter"), format="json")
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.data["error"]["code"], "validation_failed")
-        self.assertEqual(response.data["error"]["details"]["vehicle_type"], ["These parcels need a van or bigger."])
+        # 5 Large parcels are bulky, so a cargo vehicle is needed (Pricing Engine Spec v2.0, section 5)
+        self.assertEqual(response.data["error"]["details"]["vehicle_type"], ["Two or more Large/XL parcels need a cargo vehicle (van or truck)."])
         self.assertEqual(Errand.objects.count(), 0)
 
         too_small_quote = self.quote_for({"large": 5}, vehicle_type="car")
@@ -1169,3 +1172,125 @@ class ShowcaseTests(APITestCase):
         self.assertEqual(self.client.get("/v1/service-areas").status_code, 200)
         with override_settings(DEMO_MODE=False):
             self.assertEqual(self.client.get("/v1/service-areas").status_code, 401)
+
+
+class PricingSpecTests(PublicApiTestCase):
+    """Aerrand Pricing Engine Specification v2.0."""
+
+    def route(self, stops, km):
+        """Quote a route with the driving distance fixed at `km`. stops = one parcels dict per stop."""
+        body = {"pickup": PICKUP, "stops": [{**DROPOFF, "parcels": parcels} for parcels in stops]}
+        with patch("public_api.pricing.road_km", return_value=km):
+            response = self.client.post("/v1/quotes", body, format="json")
+        self.assertEqual(response.status_code, 200, response.data)
+        return response.data
+
+    def test_worked_example_from_the_spec(self):
+        # Section 4.6: 4 stops, 16 km, one Medium parcel per stop.
+        q = self.route([{"medium": 1}] * 4, 16)
+        self.assertEqual((q["dropBaseTotal"], q["distanceCharge"], q["sizeAddOnTotal"], q["handlingTotal"]), (18.5, 16.25, 8.0, 0.0))
+        self.assertEqual((q["routePrice"], q["hst"], q["chargeTotal"], q["amount_cents"]), (42.75, 5.56, 48.31, 4831))
+
+    def test_first_3_km_are_free(self):
+        self.assertEqual(self.route([{"small": 1}], 2.5)["routePrice"], 8.0)  # just the trip base
+        self.assertEqual(self.route([{"small": 1}], 5)["distanceCharge"], 2.5)  # (5 - 3) x $1.25
+
+    def test_size_add_ons_and_handling_per_stop(self):
+        # Stop 1: 6 parcels, 2 past the 4 included = $1.00. Stop 2: 4 parcels, none extra.
+        q = self.route([{"small": 5, "large": 1}, {"medium": 2, "xl": 1, "small": 1}], 3)
+        self.assertEqual(q["handlingTotal"], 1.0)
+        self.assertEqual(q["sizeAddOnTotal"], 18 + 2 * 2 + 35)
+        self.assertEqual(q["routePrice"], 8 + 3.5 + 57 + 1)
+
+    def test_two_bulky_parcels_need_a_cargo_vehicle(self):
+        one = self.route([{"large": 1}], 4)
+        self.assertFalse(one["requiresCargoVehicle"])
+        two = self.route([{"large": 1}, {"xl": 1}], 4)  # counted across the whole route
+        self.assertTrue(two["requiresCargoVehicle"])
+        self.assertEqual(two["recommendedVehicle"], "van")
+        fits = {o["vehicle"]: o["fits"] for o in two["vehicleOptions"]}
+        self.assertEqual(fits, {"scooter": False, "car": False, "van": True, "truck": True})
+
+    def test_bulky_booking_in_a_car_is_refused_and_defaults_to_a_van(self):
+        quote_id = self.route([{"large": 2}], 4)["quote_id"]  # 4 cargo units: a car has room, but it's bulky
+        response = self.client.post("/v1/errands", booking(quote_id, vehicle_type="car"), format="json")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("cargo vehicle", response.data["error"]["details"]["vehicle_type"][0])
+
+        response = self.client.post("/v1/errands", booking(quote_id), format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(response.data["vehicle_type"], "van")
+
+    def test_car_is_refused_for_a_bulky_route_quote(self):
+        body = {"pickup": PICKUP, "stops": [{**DROPOFF, "parcels": {"large": 2}}], "vehicle_type": "car"}
+        response = self.client.post("/v1/quotes", body, format="json")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("cargo vehicle", response.data["error"]["details"]["vehicle_type"][0])
+
+    def test_booking_saves_the_aerrander_payout(self):
+        q = self.route([{"medium": 1}], 16)  # $8 + $16.25 + $2 = $26.25
+        with patch("public_api.pricing.road_km", return_value=16):
+            response = self.client.post("/v1/errands", booking(q["quote_id"]), format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+        errand = Errand.objects.get(errand_id=response.data["errand_id"])
+        # MAX(67% x $26.25 = $17.59, $3.25 + $0.80 x 16 = $16.05)
+        self.assertEqual(errand.aerrander_payout_cents, 1759)
+        self.assertNotIn("payout", str(response.data))  # the business never sees the driver's pay
+
+    def test_parcel_quote_uses_the_same_formula_with_no_time_charge(self):
+        body = {"pickup": PICKUP, "dropoff": DROPOFF, "size": "large", "scheduled_at": "2026-12-01T22:30:00Z"}
+        with patch("public_api.pricing.road_km", return_value=7):
+            q = self.client.post("/v1/quotes", body, format="json").data
+        self.assertEqual(q["deliveryFee"], 8 + 5 + 18)  # trip base + (7 - 3) x $1.25 + Large
+        self.assertEqual(q["breakdown"]["nightSurcharge"], 0.0)
+        self.assertEqual(q["hst"], 4.03)
+
+
+class AdminPricingTests(PublicApiTestCase):
+    def as_admin(self):
+        from accounts.admin_api import make_admin_token
+        from accounts.models import AerrandAdmin
+
+        admin, _ = AerrandAdmin.objects.get_or_create(username="ops", defaults={"password": "admin-pass-123", "full_name": "Ops"})
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {make_admin_token(admin)}")
+
+    def quote_total(self):
+        self.use(self.key)
+        body = {"pickup": PICKUP, "stops": [{**DROPOFF, "parcels": {"medium": 1}}] * 4}
+        with patch("public_api.pricing.road_km", return_value=16):
+            return self.client.post("/v1/quotes", body, format="json").data["chargeTotal"]
+
+    def test_admin_changes_prices_without_a_deploy(self):
+        self.as_admin()
+        page = self.client.get("/v1/admin/pricing/").data
+        self.assertEqual(page["example"]["chargeTotal"], 48.31)
+        self.assertEqual(page["example"]["aerranderPayout"], 28.64)
+        self.assertEqual(len(page["settings"]), 16)
+
+        changed = self.client.patch("/v1/admin/pricing/", {"values": {"per_km_rate": "1.50"}}, format="json").data
+        self.assertTrue(next(s for s in changed["settings"] if s["key"] == "per_km_rate")["changed"])
+        self.assertEqual(changed["updatedBy"], "Ops")
+        # 13 km x $1.50 = $19.50 instead of $16.25: route $46.00, HST $5.98
+        self.assertEqual(self.quote_total(), 51.98)
+
+        self.as_admin()
+        self.client.patch("/v1/admin/pricing/", {"reset": True}, format="json")
+        self.assertEqual(self.quote_total(), 48.31)
+
+    def test_bad_values_are_refused(self):
+        self.as_admin()
+        for values in ({"per_km_rate": "abc"}, {"hst_rate": 2}, {"stop_cap": 2.5}, {"stop_cap": 9}, {"nope": 1}):
+            with self.subTest(values):
+                self.assertEqual(self.client.patch("/v1/admin/pricing/", {"values": values}, format="json").status_code, 400)
+
+    def test_lower_stop_cap_is_enforced(self):
+        self.as_admin()
+        self.client.patch("/v1/admin/pricing/", {"values": {"stop_cap": 2}}, format="json")
+        self.use(self.key)
+        body = {"pickup": PICKUP, "stops": [{**DROPOFF, "parcels": {"small": 1}}] * 3}
+        response = self.client.post("/v1/quotes", body, format="json")
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.data["error"]["details"]["stops"], ["Send 1 to 2 stops."])
+
+    def test_only_admins_see_prices(self):
+        self.assertIn(self.client.get("/v1/admin/pricing/").status_code, (401, 403))
