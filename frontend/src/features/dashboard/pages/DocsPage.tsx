@@ -1,11 +1,13 @@
 import Quickstart from '../../../pages/landing/Quickstart';
 import { PageHeader } from '../ui';
 
+// The guides live in the project's GitHub repository.
+const DOCS = 'https://github.com/pruthvi4344/aerrand-developer-api/blob/main';
 const LINKS = [
-  { title: 'API reference', text: 'Every endpoint, field and error code.', href: 'https://api.aerrand.com/docs' },
-  { title: 'Verify webhook signatures', text: 'Check the Aerrand-Signature header in a few lines.', href: 'https://api.aerrand.com/docs#webhooks' },
-  { title: 'Errors and retries', text: 'What 401, 402, 409, 412 and 429 mean and what to do.', href: 'https://api.aerrand.com/docs#errors' },
-  { title: 'Test mode', text: 'Move a test aerrand through each status without a driver.', href: 'https://api.aerrand.com/docs#test-mode' },
+  { title: 'API guide', text: 'Quote, book, track, change and cancel a delivery, step by step.', href: `${DOCS}/docs/API_TESTING.md` },
+  { title: 'Verify webhook signatures', text: 'How the Aerrand-Signature header is made and checked.', href: `${DOCS}/backend/public_api/webhooks.py` },
+  { title: 'Errors and retries', text: 'What 401, 402, 409, 412 and 429 mean and what to do.', href: `${DOCS}/docs/API_TESTING.md#errors-you-can-try-on-purpose` },
+  { title: 'How prices work', text: 'Drop bases, distance, parcel sizes, handling and HST.', href: `${DOCS}/README.md#how-the-price-is-worked-out` },
 ];
 
 export default function DocsPage() {

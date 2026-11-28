@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { PUBLIC_API } from '../../pages/landing/Quickstart';
 
 // A looping story of one API booking: the request is sent, the key is checked,
 // the courier drives the route, and webhook events arrive at the partner's server.
@@ -188,15 +189,15 @@ export default function RouteScene() {
       <div className="pk-term">
         <div className="pk-term-head">
           <span className="pk-method">POST</span>
-          <span className="pk-path">/v1/aerrands</span>
+          <span className="pk-path">/v1/errands</span>
           <span className={`pk-status pk-status--${status.tone}`}>{status.text}</span>
         </div>
         <pre>
           <code>
-            <span className="t-flag">curl</span> https://api.aerrand.com/v1/aerrands {'\\'}
+            <span className="t-flag">curl</span> {PUBLIC_API}/errands {'\\'}
             {'\n  '}<span className="t-flag">-H</span> <span className="t-str">"Authorization: Bearer aer_test_7Kc2Qm<span className={`pk-mask${phase === 'sending' ? ' is-hashing' : ''}`}>••••••••</span>"</span> {'\\'}
             {'\n  '}<span className="t-flag">-H</span> <span className="t-str">"Idempotency-Key: 9f1c2e7a"</span> {'\\'}
-            {'\n  '}<span className="t-flag">-d</span> <span className="t-str">{`'{ "stops": [{ "parcels": { "small": 2 } }], "payment": { "mode": "wallet" } }'`}</span>
+            {'\n  '}<span className="t-flag">-d</span> <span className="t-str">{`'{ "quote_id": "qt_7KQ2M9XB4D1HTR0P", "pickup": { … }, "dropoff": { … } }'`}</span>
           </code>
         </pre>
       </div>

@@ -1,36 +1,38 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { prefersReducedMotion } from './media';
+import { PUBLIC_API } from './Quickstart';
 
+// The first real call a business makes: price a delivery. It works as pasted (with a real test key).
 const SAMPLES = {
-  curl: `curl -X POST https://api.aerrand.com/v1/aerrands \\
+  curl: `curl -X POST ${PUBLIC_API}/quotes \\
   -H "Authorization: Bearer aer_test_7Kc2Qm…" \\
-  -H "Idempotency-Key: 9f1c2e7a" \\
+  -H "Content-Type: application/json" \\
   -d '{
-    "pickup":  { "lat": 42.3149, "lng": -83.0364 },
-    "stops":   [{ "lat": 42.3017, "lng": -83.0646,
-                  "parcels": { "small": 1 } }],
-    "payment": { "method": "wallet" }
+    "pickup": { "lat": 42.3149, "lng": -83.0364 },
+    "stops":  [{ "lat": 42.3201, "lng": -83.0187,
+                 "parcels": { "small": 1 } }]
   }'`,
   python: `import requests
 
-aerrand = requests.post(
-    "https://api.aerrand.com/v1/aerrands",
+quote = requests.post(
+    "${PUBLIC_API}/quotes",
     headers={"Authorization": "Bearer aer_test_7Kc2Qm…"},
     json={
         "pickup": {"lat": 42.3149, "lng": -83.0364},
-        "stops": [{"lat": 42.3017, "lng": -83.0646,
+        "stops": [{"lat": 42.3201, "lng": -83.0187,
                    "parcels": {"small": 1}}],
-        "payment": {"method": "wallet"},
     },
 ).json()`,
-  node: `const res = await fetch("https://api.aerrand.com/v1/aerrands", {
+  node: `const res = await fetch("${PUBLIC_API}/quotes", {
   method: "POST",
-  headers: { Authorization: "Bearer aer_test_7Kc2Qm…" },
+  headers: {
+    Authorization: "Bearer aer_test_7Kc2Qm…",
+    "Content-Type": "application/json",
+  },
   body: JSON.stringify({
     pickup: { lat: 42.3149, lng: -83.0364 },
-    stops: [{ lat: 42.3017, lng: -83.0646,
+    stops: [{ lat: 42.3201, lng: -83.0187,
               parcels: { small: 1 } }],
-    payment: { method: "wallet" },
   }),
 });`,
 };
