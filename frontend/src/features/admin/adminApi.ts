@@ -546,3 +546,36 @@ export interface PricingPage {
 export const getPricing = (): Promise<PricingPage> => adminFetch('/v1/admin/pricing/');
 export const savePricing = (values: Record<string, number>): Promise<PricingPage> => adminFetch('/v1/admin/pricing/', 'PATCH', { values });
 export const resetPricing = (): Promise<PricingPage> => adminFetch('/v1/admin/pricing/', 'PATCH', { reset: true });
+
+/* ---------------- Card payments (wallet top-ups through Stripe) ---------------- */
+
+export type CardPaymentStatus = 'pending' | 'processing' | 'paid' | 'expired' | 'cancelled';
+
+export interface CardPayment {
+  id: string;
+  business: string;
+  businessId: string;
+  amount: number;
+  environment: 'test' | 'live';
+  status: CardPaymentStatus;
+  provider: 'stripe' | 'test';
+  card: string | null;
+  failureReason: string | null;
+  createdAt: string;
+  expiresAt: string | null;
+  paidAt: string | null;
+  stripeUrl: string | null;
+  paymentIntent: string | null;
+  events?: { kind: string; text: string; source: 'server' | 'stripe' | 'browser'; at: string }[];
+}
+
+export interface CardPaymentsPage extends Paged<CardPayment> {
+  counts: Record<CardPaymentStatus, number>;
+  paidTotal: number;
+  stripe: boolean; // false = no Stripe keys, top-ups use the test payment page
+  windowMinutes: number;
+}
+
+export const listCardPayments = (p: { status?: string; page?: number; pageSize?: number }): Promise<CardPaymentsPage> =>
+  adminFetch(`/v1/admin/card-payments/?${query({ status: p.status, page: p.page, page_size: p.pageSize })}`);
+export const getCardPayment = (id: string): Promise<CardPayment> => adminFetch(`/v1/admin/card-payments/${id}/`);

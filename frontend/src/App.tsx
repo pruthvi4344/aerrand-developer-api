@@ -8,6 +8,7 @@ import BusinessesPage from './features/admin/BusinessesPage';
 import BusinessDetailPage from './features/admin/BusinessDetailPage';
 import DriversPage from './features/admin/DriversPage';
 import EmailsPage from './features/admin/EmailsPage';
+import CardPaymentsPage from './features/admin/CardPaymentsPage';
 import PricingPage from './features/admin/PricingPage';
 import TrackPage from './features/tracking/TrackPage';
 import WalletsPage from './features/admin/WalletsPage';
@@ -68,6 +69,7 @@ export function AppRoutes() {
           <Route path="api-usage" element={<ApiUsagePage />} />
           <Route path="emails" element={<EmailsPage />} />
           <Route path="pricing" element={<PricingPage />} />
+          <Route path="card-payments" element={<CardPaymentsPage />} />
           <Route path="settings" element={<AdminPlaceholder title="Settings" />} />
         </Route>
         {/* Customer tracking page: the link every booking returns as tracking.public_url */}

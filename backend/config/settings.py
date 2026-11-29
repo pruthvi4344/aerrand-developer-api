@@ -163,3 +163,11 @@ AERRAND_TEAM_EMAIL = env("AERRAND_TEAM_EMAIL", "").strip()
 EMAILS_SEND = bool(RESEND_API_KEY) and not TESTING
 # Links in emails point to the dashboard site (the same site as the tracking page).
 APP_BASE_URL = env("APP_BASE_URL", TRACKING_PAGE_BASE_URL).rstrip("/")
+
+# Card top-ups (Stripe). Without both keys, top-ups use the fake test payment page instead.
+STRIPE_SECRET_KEY = env("STRIPE_SECRET_KEY", "").strip()
+STRIPE_PUBLISHABLE_KEY = env("STRIPE_PUBLISHABLE_KEY", "").strip()
+STRIPE_WEBHOOK_SECRET = env("STRIPE_WEBHOOK_SECRET", "").strip()
+TOPUP_WINDOW_MINUTES = int(env("TOPUP_WINDOW_MINUTES", "5"))  # a top-up must be paid within this time
+if TESTING:  # tests never call the real Stripe (the card tests use fakes)
+    STRIPE_SECRET_KEY = STRIPE_PUBLISHABLE_KEY = STRIPE_WEBHOOK_SECRET = ""

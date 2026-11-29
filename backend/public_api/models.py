@@ -199,17 +199,44 @@ class WalletTransaction(models.Model):
 
 
 class TopUp(models.Model):
-    """A top-up waiting on the fake payment page (/v1/test-payments/top-up/<token>/). Stored in `wallet_topups`."""
+    """Money a business is adding to its wallet. Stored in `wallet_topups`.
+
+    Paid by card through Stripe (card_payments.py), or on the fake test payment page when Stripe isn't set up.
+    It must be paid within settings.TOPUP_WINDOW_MINUTES, then it expires.
+    """
 
     business = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="wallet_topups")
     environment = models.CharField(max_length=4)
     amount_cents = models.IntegerField()
     token = models.CharField(max_length=64, unique=True)
-    status = models.CharField(max_length=10, default="pending")  # pending, paid or cancelled
+    # pending (waiting for the card), processing (card sent, Stripe is working), paid, expired or cancelled
+    status = models.CharField(max_length=12, default="pending")
+    provider = models.CharField(max_length=10, default="test")  # "stripe" or "test" (the fake payment page)
+    stripe_payment_intent = models.CharField(max_length=80, blank=True, db_index=True)
+    card_brand = models.CharField(max_length=20, blank=True)  # "visa": never more than brand and last 4 digits
+    card_last4 = models.CharField(max_length=4, blank=True)
+    failure_reason = models.CharField(max_length=255, blank=True)  # the last declined attempt, e.g. "Your card has insufficient funds."
+    expires_at = models.DateTimeField(null=True, blank=True)
+    paid_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         db_table = "wallet_topups"
+
+
+class TopUpEvent(models.Model):
+    """One line of a top-up's log: created, card sent, declined, paid, expired... Stored in `wallet_topup_events`."""
+
+    top_up = models.ForeignKey(TopUp, on_delete=models.CASCADE, related_name="events")
+    kind = models.CharField(max_length=30)  # e.g. "created", "payment_failed", "paid" (see card_payments.EVENT_TEXT)
+    text = models.CharField(max_length=300)
+    source = models.CharField(max_length=10, default="server")  # server, stripe (a webhook) or browser
+    stripe_event_id = models.CharField(max_length=80, blank=True, db_index=True)  # so a resent webhook is used once
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "wallet_topup_events"
+        ordering = ["created_at"]
 
 
 class Driver(models.Model):

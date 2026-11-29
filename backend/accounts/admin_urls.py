@@ -33,6 +33,8 @@ urlpatterns = [
     path("wallet/", views_admin_wallet.AdminWalletView.as_view()),
     path("wallet/businesses/", views_admin_wallet.AdminWalletBusinessesView.as_view()),
     path("wallet/transactions/", views_admin_wallet.AdminWalletTransactionsView.as_view()),
+    path("card-payments/", views_admin_wallet.AdminCardPaymentsView.as_view()),
+    path("card-payments/<str:top_up_id>/", views_admin_wallet.AdminCardPaymentDetailView.as_view()),
     path("wallet/adjust/", views_admin_wallet.AdminAdjustView.as_view()),
     path("wallet/statement/", views_admin_wallet.AdminStatementView.as_view()),
     path("wallet/transactions/<str:transaction_id>/refund/", views_admin_wallet.AdminRefundView.as_view()),

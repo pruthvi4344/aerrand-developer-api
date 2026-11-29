@@ -225,3 +225,56 @@ class AdminRefundView(AdminView):
 class AdminStatementView(AdminView):
     def get(self, request):
         return statement_response(find_business(request.query_params.get("business")), request)
+
+
+# ---------------------------------------------------------------------------
+# Card payments (wallet top-ups): GET /v1/admin/card-payments/?status=paid&page=1
+# ---------------------------------------------------------------------------
+
+TOP_UP_STATUSES = ["pending", "processing", "paid", "expired", "cancelled"]
+
+
+class AdminCardPaymentsView(AdminView):
+    """Every wallet top-up from every business, newest first, with counts for the filter tabs."""
+
+    def get(self, request):
+        from . import card_payments
+        from .models import TopUp
+
+        card_payments.expire_old()
+        top_ups = TopUp.objects.select_related("business__aerrand_user")
+        status = request.query_params.get("status")
+        counts = {s: TopUp.objects.filter(status=s).count() for s in TOP_UP_STATUSES}
+        paid_cents = sum(TopUp.objects.filter(status="paid").values_list("amount_cents", flat=True))
+        if status in TOP_UP_STATUSES:
+            top_ups = top_ups.filter(status=status)
+        page, size = page_params(request)
+        items, meta = paged(top_ups.order_by("-created_at"), page, size, top_ups.count())
+        return Response(
+            {
+                **meta,
+                "rows": [card_payments.top_up_json(t, events=False, admin=True) for t in items],
+                "counts": counts,
+                "paidTotal": paid_cents / 100,
+                "stripe": card_payments.enabled(),
+                "windowMinutes": card_payments.settings.TOPUP_WINDOW_MINUTES,
+            }
+        )
+
+
+class AdminCardPaymentDetailView(AdminView):
+    """GET /v1/admin/card-payments/<id>/   one top-up with its whole log."""
+
+    def get(self, request, top_up_id):
+        from . import card_payments
+        from .models import TopUp
+
+        try:
+            top_up = TopUp.objects.select_related("business__aerrand_user").filter(pk=top_up_id).first()
+        except Exception:
+            top_up = None
+        if top_up is None:
+            from rest_framework import exceptions
+
+            raise exceptions.NotFound("No top-up with this id.")
+        return Response(card_payments.top_up_json(top_up, admin=True))

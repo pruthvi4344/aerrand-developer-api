@@ -443,3 +443,8 @@ button.adm-stat-link:hover { border-color: var(--lav-300); }
   .adm-pricing-row { flex-direction: column; align-items: stretch; }
   .adm-pricing-input input { width: 100%; }
 }
+
+/* Card payments: one payment's log */
+.adm-pay-log { display: grid; gap: 14px; }
+.adm-pay-log h3 { margin: 4px 0 0; font-size: 0.95rem; }
+.adm-pay-log .tu-log { margin-left: 8px; }

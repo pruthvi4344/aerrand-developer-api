@@ -41,6 +41,8 @@
       <p class="done">Already paid. The money is in your wallet.</p>
     {% elif status == "cancelled" and not message %}
       <p class="done bad">This top-up was cancelled.</p>
+    {% elif status == "expired" %}
+      <p class="done bad">This top-up expired: it wasn't paid within 5 minutes. Nothing was charged. Start a new one from your wallet.</p>
     {% endif %}
     {% if status != "pending" %}<a class="back" href="/dashboard/wallet">← Back to your wallet</a>{% endif %}
   </div>
