@@ -157,9 +157,65 @@ export async function getWallet(showTest: boolean): Promise<Wallet> {
   return backend(`/v1/dashboard/wallet/?test=${showTest}`);
 }
 
-// POST /v1/dashboard/wallet/top-up/   returns the link to the test payment page
-export async function startTopUp(amount: number, environment: Environment): Promise<{ checkoutUrl: string }> {
+/* ---------------- Wallet top-ups (card payments through Stripe) ---------------- */
+
+// pending: waiting for the card · processing: Stripe is working · paid · expired (5 minutes passed) · cancelled
+export type TopUpStatus = 'pending' | 'processing' | 'paid' | 'expired' | 'cancelled';
+
+export interface TopUpEvent {
+  kind: string; // created, intent_created, card_submitted, payment_failed, paid, expired...
+  text: string;
+  source: 'server' | 'stripe' | 'browser';
+  at: string;
+}
+
+export interface TopUp {
+  id: string;
+  amount: number;
+  environment: Environment;
+  status: TopUpStatus;
+  provider: 'stripe' | 'test';
+  card: string | null; // "Visa •••• 4242": never more than brand and last 4 digits
+  failureReason: string | null;
+  createdAt: string;
+  expiresAt: string | null;
+  paidAt: string | null;
+  events?: TopUpEvent[];
+}
+
+// "card": pay with Stripe's card fields on our page. "test": no Stripe keys yet, use the fake payment page.
+export type StartedTopUp =
+  | { mode: 'card'; topUp: TopUp; clientSecret: string; publishableKey: string }
+  | { mode: 'test'; topUp: TopUp; checkoutUrl: string };
+
+// POST /v1/dashboard/wallet/top-up/   the server decides the amount and the 5-minute window
+export async function startTopUp(amount: number, environment: Environment): Promise<StartedTopUp> {
   return backend('/v1/dashboard/wallet/top-up/', { method: 'POST', body: JSON.stringify({ amount, environment }) });
+}
+
+// GET /v1/dashboard/wallet/top-ups/   the latest top-ups with their logs
+export async function listTopUps(): Promise<TopUp[]> {
+  return backend('/v1/dashboard/wallet/top-ups/');
+}
+
+// GET /v1/dashboard/wallet/top-ups/<id>/   (also expires it on the server once its 5 minutes are over)
+export async function getTopUp(id: string): Promise<TopUp> {
+  return backend(`/v1/dashboard/wallet/top-ups/${id}/`);
+}
+
+// POST .../confirm/   the card went through: the server checks with Stripe and adds the money
+export async function confirmTopUp(id: string): Promise<TopUp> {
+  return backend(`/v1/dashboard/wallet/top-ups/${id}/confirm/`, { method: 'POST' });
+}
+
+// POST .../cancel/   the payment window was closed
+export async function cancelTopUp(id: string): Promise<TopUp> {
+  return backend(`/v1/dashboard/wallet/top-ups/${id}/cancel/`, { method: 'POST' });
+}
+
+// POST .../log/   a step that happened in the browser, for the payment's log (never changes the money)
+export async function logTopUp(id: string, kind: 'form_opened' | 'card_submitted' | 'card_error' | 'closed', detail = ''): Promise<void> {
+  await backend(`/v1/dashboard/wallet/top-ups/${id}/log/`, { method: 'POST', body: JSON.stringify({ kind, detail }) }).catch(() => undefined);
 }
 
 // GET /v1/dashboard/wallet/statement/   a PDF of one week or month

@@ -178,7 +178,9 @@ def topup_receipt(d):
         "eyebrow": "Wallet",
         "headline": f"{money(d['amount'])} added to your wallet",
         "paragraphs": ["Thanks. Your top-up went through and the money is ready for deliveries."],
-        "details": [("Amount", money(d["amount"])), ("Wallet", env_name(d["environment"]).capitalize()), ("New balance", money(d["balance"])), ("Date", d["when"])],
+        "details": [("Amount", money(d["amount"])), ("Wallet", env_name(d["environment"]).capitalize())]
+        + ([("Paid with", d["card"])] if d.get("card") else [])  # e.g. "Visa •••• 4242"
+        + [("New balance", money(d["balance"])), ("Date", d["when"])],
         "button_label": "Open your wallet",
         "button_url": link("/dashboard/wallet"),
         "test_mode": d["environment"] == "test",
@@ -333,7 +335,7 @@ CATALOG = {
     "business_suspended": (business_suspended, "account", "API access paused", {"business": "Northwind Supply Co."}),
     "business_unsuspended": (business_unsuspended, "account", "API access back on", {"business": "Northwind Supply Co."}),
     "api_key_event": (api_key_event, "security", "API key created / rotated / revoked", {"action": "created", "name": "Shop server", "prefix": "aer_test_7Kc2Qm", "environment": "test", "when": "Nov 19, 2026, 2:14 PM"}),
-    "topup_receipt": (topup_receipt, "wallet", "Top-up receipt", {"amount": 50.0, "environment": "test", "balance": 163.47, "when": "Nov 19, 2026, 2:14 PM"}),
+    "topup_receipt": (topup_receipt, "wallet", "Top-up receipt", {"amount": 50.0, "environment": "test", "balance": 163.47, "when": "Nov 19, 2026, 2:14 PM", "card": "Visa •••• 4242"}),
     "low_balance": (low_balance, "wallet", "Low balance", {"environment": "live", "balance": 14.20}),
     "booking_refused": (booking_refused, "wallet", "Booking refused (wallet too low)", {"environment": "live", "balance": 4.10, "needed": 9.04}),
     "refund": (refund, "wallet", "Refund", {"amount": 9.04, "reference": "NW-1045", "why": "Customer changed their mind", "balance": 172.51, "environment": "test"}),

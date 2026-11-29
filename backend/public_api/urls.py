@@ -2,7 +2,7 @@
 
 from django.urls import re_path
 
-from . import showcase, views_dashboard, views_errands, views_payment, views_quotes, views_tracking, views_wallet, views_webhooks
+from . import card_payments, showcase, views_dashboard, views_errands, views_payment, views_quotes, views_tracking, views_wallet, views_webhooks
 
 ID = r"(?P<errand_id>[^/]+)"
 
@@ -13,6 +13,11 @@ urlpatterns = [
     re_path(r"^dashboard/notifications/read/?$", views_dashboard.NotificationsReadView.as_view()),
     re_path(r"^dashboard/wallet/?$", views_wallet.DashboardWalletView.as_view()),
     re_path(r"^dashboard/wallet/top-up/?$", views_wallet.DashboardTopUpView.as_view()),
+    re_path(r"^dashboard/wallet/top-ups/?$", views_wallet.DashboardTopUpListView.as_view()),
+    re_path(r"^dashboard/wallet/top-ups/(?P<top_up_id>[0-9a-f]{24})/?$", views_wallet.DashboardTopUpDetailView.as_view()),
+    re_path(r"^dashboard/wallet/top-ups/(?P<top_up_id>[0-9a-f]{24})/(?P<action>confirm|cancel|log)/?$", views_wallet.DashboardTopUpActionView.as_view()),
+    # Stripe tells us about card payments here (signed; see card_payments.py)
+    re_path(r"^stripe/webhook/?$", card_payments.stripe_webhook),
     re_path(r"^dashboard/wallet/statement/?$", views_wallet.DashboardStatementView.as_view()),
     re_path(r"^dashboard/webhooks/?$", views_webhooks.WebhookListView.as_view()),
     re_path(r"^dashboard/webhooks/attempts/(?P<attempt_id>[^/]+)/resend/?$", views_webhooks.WebhookResendView.as_view()),

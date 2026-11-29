@@ -1,9 +1,10 @@
 import { useState } from 'react';
-import { downloadStatement, getWallet, startTopUp } from '../dashboardApi';
+import { TopUp, TopUpStatus, downloadStatement, getWallet, listTopUps } from '../dashboardApi';
 import StatementModal from '../StatementModal';
+import TopUpModal from '../TopUpModal';
 import { useDashboard } from '../DashboardLayout';
-import { Environment, WalletTransaction } from '../types';
-import { Chip, EmptyState, ErrorBox, Modal, PageHeader, Skeleton, clock, money, useLoad } from '../ui';
+import { WalletTransaction } from '../types';
+import { Chip, EmptyState, ErrorBox, PageHeader, Skeleton, clock, money, timeAgo, useLoad } from '../ui';
 
 const TYPE: Record<WalletTransaction['type'], { label: string; tone: 'good' | 'brand' | 'warn' | 'neutral' }> = {
   topup: { label: 'Top-up', tone: 'good' },
@@ -14,31 +15,14 @@ const TYPE: Record<WalletTransaction['type'], { label: string; tone: 'good' | 'b
 // Any type this page doesn't know yet still shows, instead of breaking the page.
 const typeOf = (type: string) => TYPE[type as WalletTransaction['type']] ?? { label: type, tone: 'neutral' as const };
 
-const AMOUNTS = [25, 50, 100, 250];
-
 // The prepaid wallet. Bookings made with an API key are paid from here the moment they're made,
-// and cancelled deliveries are refunded here. Fake money for now: top-ups use a test payment page.
+// and cancelled deliveries are refunded here. Top-ups are paid by card through Stripe (TopUpModal).
 export default function WalletPage() {
   const { showTest } = useDashboard();
   const { data: wallet, loading, error, reload } = useLoad(() => getWallet(showTest), [showTest]);
+  const topUps = useLoad(listTopUps);
   const [topUp, setTopUp] = useState(false);
-  const [environment, setEnvironment] = useState<Environment>(showTest ? 'test' : 'live');
-  const [amount, setAmount] = useState(50);
-  const [busy, setBusy] = useState(false);
-  const [topUpError, setTopUpError] = useState('');
   const [statement, setStatement] = useState(false);
-
-  async function continueToPayment() {
-    setBusy(true);
-    setTopUpError('');
-    try {
-      const { checkoutUrl } = await startTopUp(amount, environment);
-      window.location.assign(checkoutUrl); // the test payment page links back here when it's done
-    } catch (e) {
-      setTopUpError(e instanceof Error ? e.message : 'Could not start the top-up.');
-      setBusy(false);
-    }
-  }
 
   // Warn only about wallets the business actually uses (one with transactions), not an untouched live wallet.
   const used = new Set(wallet?.transactions.map((t) => (t.testMode ? 'test' : 'live')));
@@ -59,10 +43,7 @@ export default function WalletPage() {
             <button
               type="button"
               className="db-btn db-btn--primary"
-              onClick={() => {
-                setEnvironment(showTest ? 'test' : 'live');
-                setTopUp(true);
-              }}
+              onClick={() => setTopUp(true)}
             >
               Top up
             </button>
@@ -150,6 +131,8 @@ export default function WalletPage() {
               </div>
             )}
           </section>
+
+          <TopUpHistory items={(topUps.data ?? []).filter((t) => showTest || t.environment === 'live')} />
         </>
       )}
 
@@ -161,44 +144,78 @@ export default function WalletPage() {
         />
       )}
 
-      {topUp && (
-        <Modal
-          title="Top up your wallet"
+      {topUp && wallet && (
+        <TopUpModal
+          defaultEnvironment={showTest ? 'test' : 'live'}
+          min={wallet.minTopUp}
+          max={wallet.maxTopUp}
           onClose={() => setTopUp(false)}
-          footer={
-            <>
-              <button type="button" className="db-btn db-btn--ghost" onClick={() => setTopUp(false)}>
-                Cancel
-              </button>
-              <button type="button" className="db-btn db-btn--primary" disabled={busy} onClick={continueToPayment}>
-                {busy ? 'Opening…' : `Continue to pay ${money(amount)}`}
-              </button>
-            </>
-          }
-        >
-          <div className="db-form">
-            <div className="db-tabs" role="radiogroup" aria-label="Which wallet">
-              {(['live', 'test'] as const).map((env) => (
-                <button key={env} type="button" role="radio" aria-checked={environment === env} onClick={() => setEnvironment(env)}>
-                  {env === 'live' ? 'Live wallet' : 'Test wallet'}
-                </button>
-              ))}
-            </div>
-            <div className="db-amounts" role="radiogroup" aria-label="Amount">
-              {AMOUNTS.map((a) => (
-                <button key={a} type="button" role="radio" aria-checked={amount === a} className={amount === a ? 'is-on' : ''} onClick={() => setAmount(a)}>
-                  ${a}
-                </button>
-              ))}
-            </div>
-            <p className="db-muted">
-              You’ll pay on a test payment page. No real money is charged. The amount shows up in your {environment} balance as soon as you
-              click Pay.
-            </p>
-            {topUpError && <p className="db-error">{topUpError}</p>}
-          </div>
-        </Modal>
+          onChanged={() => {
+            reload();
+            topUps.reload();
+          }}
+        />
       )}
     </>
+  );
+}
+
+const TOP_UP_STATUS: Record<TopUpStatus, { label: string; tone: 'good' | 'warn' | 'bad' | 'neutral' | 'brand' }> = {
+  paid: { label: 'Paid', tone: 'good' },
+  pending: { label: 'Waiting for card', tone: 'brand' },
+  processing: { label: 'Processing', tone: 'brand' },
+  expired: { label: 'Expired', tone: 'neutral' },
+  cancelled: { label: 'Cancelled', tone: 'neutral' },
+};
+
+const SOURCE: Record<string, string> = { server: 'Aerrand', stripe: 'Stripe', browser: 'Your browser' };
+
+/** Every card top-up with its step-by-step log (created, card sent, declined, paid, expired...). */
+function TopUpHistory({ items }: { items: TopUp[] }) {
+  const [open, setOpen] = useState<string | null>(null);
+  if (items.length === 0) return null;
+  return (
+    <section className="db-card">
+      <div className="db-card-head">
+        <h2>Top-ups</h2>
+        <span className="db-muted">Each payment has 5 minutes to be paid, then it expires.</span>
+      </div>
+      <ul className="tu-history">
+        {items.map((t) => {
+          const status = TOP_UP_STATUS[t.status] ?? { label: t.status, tone: 'neutral' as const };
+          const isOpen = open === t.id;
+          return (
+            <li key={t.id} className={isOpen ? 'is-open' : ''}>
+              <button type="button" className="tu-history-row" aria-expanded={isOpen} onClick={() => setOpen(isOpen ? null : t.id)}>
+                <span className={`tu-dot tu-dot--${t.status}`} aria-hidden="true" />
+                <span className="tu-history-main">
+                  <strong>{money(t.amount)}</strong>
+                  <small>
+                    {t.card ?? (t.provider === 'test' ? 'Test payment page' : 'Card')} · {t.environment === 'live' ? 'Live' : 'Test'} wallet · {timeAgo(t.createdAt)}
+                  </small>
+                </span>
+                <Chip tone={status.tone}>{status.label}</Chip>
+                <span className="tu-history-chev" aria-hidden="true">
+                  ›
+                </span>
+              </button>
+              {isOpen && (
+                <ol className="tu-log">
+                  {(t.events ?? []).map((e, i) => (
+                    <li key={i} className={`tu-log-${e.kind}`}>
+                      <span className="tu-log-time">{clock(e.at)}</span>
+                      <span className="tu-log-text">
+                        {e.text}
+                        <small>{SOURCE[e.source] ?? e.source}</small>
+                      </span>
+                    </li>
+                  ))}
+                </ol>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }

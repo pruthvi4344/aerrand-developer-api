@@ -17,7 +17,11 @@ from rest_framework.response import Response
 
 from developer.views import DashboardView
 
-from . import wallet
+from django.conf import settings
+from django.utils import timezone
+from rest_framework import exceptions
+
+from . import card_payments, wallet
 from .base import PublicView
 from .models import TopUp, WalletTransaction
 from .shapes import iso, money_text
@@ -79,9 +83,77 @@ class DashboardTopUpView(DashboardView):
                 {"detail": f"Top up between {wallet.dollars(wallet.MIN_TOP_UP_CENTS)} and {wallet.dollars(wallet.MAX_TOP_UP_CENTS)}."},
                 status=400,
             )
-        top_up = wallet.start_top_up(request.user, environment, cents)
-        # A path, not a full URL: the dashboard opens it on its own site, which forwards /v1 to this server.
-        return Response({"checkoutUrl": f"/v1/test-payments/top-up/{top_up.token}/"}, status=201)
+        card_payments.expire_old(request.user)
+        try:
+            top_up, client_secret = card_payments.start(request.user, environment, cents)
+        except card_payments.stripe.StripeError:
+            return Response({"detail": "The card payment couldn't be started. Try again in a moment."}, status=502)
+        body = {"topUp": card_payments.top_up_json(top_up)}
+        if client_secret:
+            # Card payment: the dashboard shows Stripe's card fields with these.
+            body.update(mode="card", clientSecret=client_secret, publishableKey=settings.STRIPE_PUBLISHABLE_KEY)
+        else:
+            # No Stripe keys: the fake test payment page. A path, not a full URL: the dashboard opens it on its
+            # own site, which forwards /v1 to this server.
+            body.update(mode="test", checkoutUrl=f"/v1/test-payments/top-up/{top_up.token}/")
+        return Response(body, status=201)
+
+
+def own_top_up(request, top_up_id):
+    """One of this business's top-ups, brought up to date (expired if its 5 minutes are over)."""
+    try:
+        top_up = TopUp.objects.filter(pk=top_up_id, business=request.user).first()
+    except Exception:  # not a valid id
+        top_up = None
+    if top_up is None:
+        raise exceptions.NotFound("No top-up with this id.")
+    if top_up.status in card_payments.OPEN and top_up.expires_at and top_up.expires_at < timezone.now():
+        card_payments.expire(top_up)
+        top_up.refresh_from_db()
+    return top_up
+
+
+class DashboardTopUpListView(DashboardView):
+    """GET /v1/dashboard/wallet/top-ups/   the latest top-ups, each with its log."""
+
+    def get(self, request):
+        card_payments.expire_old(request.user)
+        top_ups = TopUp.objects.filter(business=request.user).order_by("-created_at")[:20]
+        return Response([card_payments.top_up_json(t) for t in top_ups])
+
+
+class DashboardTopUpDetailView(DashboardView):
+    """GET /v1/dashboard/wallet/top-ups/<id>/   the dashboard checks this while the card is being paid."""
+
+    def get(self, request, top_up_id):
+        return Response(card_payments.top_up_json(own_top_up(request, top_up_id)))
+
+
+class DashboardTopUpActionView(DashboardView):
+    """POST /v1/dashboard/wallet/top-ups/<id>/confirm/  the card went through: check with Stripe and add the money
+    POST /v1/dashboard/wallet/top-ups/<id>/cancel/   the business closed the payment window
+    POST /v1/dashboard/wallet/top-ups/<id>/log/      {"kind": "card_submitted"} a step that happened in the browser
+    """
+
+    def post(self, request, top_up_id, action):
+        top_up = own_top_up(request, top_up_id)
+        if action == "confirm":
+            try:
+                top_up = card_payments.sync(top_up)
+            except card_payments.stripe.StripeError:
+                return Response({"detail": "Couldn't reach Stripe. Your payment is safe: check again in a moment."}, status=502)
+        elif action == "cancel":
+            top_up = card_payments.cancel(top_up)
+        elif action == "log":
+            kind = (request.data or {}).get("kind")
+            if kind not in card_payments.CLIENT_EVENTS:
+                return Response({"detail": "Unknown step."}, status=400)
+            text = card_payments.CLIENT_EVENTS[kind]
+            detail = str((request.data or {}).get("detail") or "")[:150]
+            card_payments.log(top_up, kind, f"{text}: {detail}" if detail else text, source="browser")
+        else:
+            raise exceptions.NotFound()
+        return Response(card_payments.top_up_json(top_up))
 
 
 @csrf_exempt
@@ -91,14 +163,18 @@ def top_up_page(request, token):
     if not token or top_up is None:
         raise Http404("This top-up link doesn't exist.")
     message = ""
+    if top_up.status in card_payments.OPEN and top_up.expires_at and top_up.expires_at < timezone.now():
+        card_payments.expire(top_up)
+        top_up.refresh_from_db()
     if request.method == "POST":
         if top_up.status != "pending":
             message = "Nothing changed: this top-up is already paid or cancelled."
         elif request.POST.get("action") == "pay":
-            wallet.finish_top_up(top_up)
+            if wallet.finish_top_up(top_up):
+                card_payments.log(top_up, "paid", f"Paid on the test payment page. {wallet.dollars(top_up.amount_cents)} added to the wallet")
             message = "Payment received (test). The money is in your wallet."
         elif request.POST.get("action") == "cancel":
-            TopUp.objects.filter(pk=top_up.pk, status="pending").update(status="cancelled")
+            card_payments.cancel(top_up, by="the business (test payment page)")
             message = "Top-up cancelled. Nothing was charged."
         top_up.refresh_from_db()
 

@@ -196,20 +196,28 @@ def start_top_up(business, environment, amount_cents):
     )
 
 
-def finish_top_up(top_up):
-    """The top-up was paid: add the money. Returns False if it was already paid or cancelled."""
-    if not TopUp.objects.filter(pk=top_up.pk, status="pending").update(status="paid"):
+def finish_top_up(top_up, card=""):
+    """The top-up was paid: add the money, once. Returns False if it was already paid or cancelled.
+
+    card is e.g. "Visa •••• 4242" for a card payment. An "expired" top-up can still be finished: that only
+    happens when Stripe took the money at the very last second, and money taken is always added.
+    """
+    if not TopUp.objects.filter(pk=top_up.pk, status__in=["pending", "processing", "expired"]).update(status="paid"):
         return False
     wallet = get_wallet(top_up.business, top_up.environment)
     after = add_money(wallet, top_up.amount_cents)
-    record(wallet, "topup", top_up.amount_cents, after, description="Top-up (test payment)")
+    record(wallet, "topup", top_up.amount_cents, after, description=f"Top-up · {card}" if card else "Top-up (test payment)")
     notify_business(
         top_up.business, "wallet", f"Wallet topped up: {dollars(top_up.amount_cents)}",
         f"Your {top_up.environment} balance is now {dollars(after)}.", top_up.environment == "test",
     )
     from emails.sender import when
 
-    email("topup_receipt", top_up.business, {"amount": top_up.amount_cents / 100, "environment": top_up.environment, "balance": after / 100, "when": when()})
+    email(
+        "topup_receipt",
+        top_up.business,
+        {"amount": top_up.amount_cents / 100, "environment": top_up.environment, "balance": after / 100, "when": when(), "card": card},
+    )
     return True
 
 

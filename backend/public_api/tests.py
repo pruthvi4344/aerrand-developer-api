@@ -1294,3 +1294,171 @@ class AdminPricingTests(PublicApiTestCase):
 
     def test_only_admins_see_prices(self):
         self.assertIn(self.client.get("/v1/admin/pricing/").status_code, (401, 403))
+
+
+def intent(status, intent_id="pi_test_1", error=None, last4="4242"):
+    """A real stripe PaymentIntent object (not a dict), built from data instead of asking Stripe."""
+    import stripe
+
+    return stripe.PaymentIntent.construct_from(
+        {
+            "id": intent_id,
+            "object": "payment_intent",
+            "status": status,
+            "client_secret": f"{intent_id}_secret_abc",
+            "last_payment_error": error,
+            "payment_method": {"id": "pm_1", "object": "payment_method", "card": {"brand": "visa", "last4": last4}},
+        },
+        "sk_test_x",
+    )
+
+
+@override_settings(STRIPE_SECRET_KEY="sk_test_x", STRIPE_PUBLISHABLE_KEY="pk_test_x", STRIPE_WEBHOOK_SECRET="whsec_x")
+class CardTopUpTests(PublicApiTestCase):
+    """Wallet top-ups by card (card_payments.py). Stripe itself is replaced by fakes."""
+
+    def setUp(self):
+        super().setUp()
+        from accounts.tokens import make_token
+
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {make_token(self.business)}")
+
+    def start(self, amount=50, environment="live"):
+        with patch("public_api.card_payments.stripe.PaymentIntent.create", return_value=intent("requires_payment_method")) as create:
+            response = self.client.post("/v1/dashboard/wallet/top-up/", {"amount": amount, "environment": environment}, format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+        return response.data, create
+
+    def action(self, top_up_id, action, stripe_answer, **body):
+        with patch("public_api.card_payments.stripe.PaymentIntent.retrieve", return_value=stripe_answer):
+            return self.client.post(f"/v1/dashboard/wallet/top-ups/{top_up_id}/{action}/", body, format="json")
+
+    def kinds(self, top_up_id):
+        return [e["kind"] for e in self.client.get(f"/v1/dashboard/wallet/top-ups/{top_up_id}/").data["events"]]
+
+    def later(self, stripe_answer):
+        """Pretend 6 minutes have passed, with Stripe answering stripe_answer."""
+        when = timezone.now() + timedelta(minutes=6)
+        return (
+            patch("public_api.card_payments.timezone.now", return_value=when),
+            patch("public_api.views_wallet.timezone.now", return_value=when),
+            patch("public_api.card_payments.stripe.PaymentIntent.retrieve", return_value=stripe_answer),
+            patch("public_api.card_payments.stripe.PaymentIntent.cancel"),
+        )
+
+    def test_start_makes_a_stripe_payment_for_the_amount_set_by_the_server(self):
+        data, create = self.start(50)
+        self.assertEqual(data["mode"], "card")
+        self.assertEqual(data["publishableKey"], "pk_test_x")
+        self.assertEqual(data["clientSecret"], "pi_test_1_secret_abc")
+        self.assertEqual(create.call_args.kwargs["amount"], 5000)
+        self.assertEqual(create.call_args.kwargs["currency"], "cad")
+        expires = timezone.datetime.fromisoformat(data["topUp"]["expiresAt"].replace("Z", "+00:00"))
+        self.assertAlmostEqual((expires - timezone.now()).total_seconds(), 300, delta=10)  # 5 minutes
+
+    def test_paid_card_adds_the_money_once_and_logs_the_card(self):
+        top_up = self.start(50)[0]["topUp"]
+        paid = self.action(top_up["id"], "confirm", intent("succeeded")).data
+        self.action(top_up["id"], "confirm", intent("succeeded"))  # asked twice: still added once
+        self.assertEqual((paid["status"], paid["card"]), ("paid", "Visa •••• 4242"))
+        self.assertEqual(balance_cents(self.business, "live"), 5000)
+        self.assertEqual(WalletTransaction.objects.filter(kind="topup").count(), 1)
+        self.assertEqual(WalletTransaction.objects.get(kind="topup").description, "Top-up · Visa •••• 4242")
+        self.assertEqual(self.kinds(top_up["id"]), ["created", "intent_created", "paid"])
+
+    def test_declined_card_is_logged_and_can_try_again(self):
+        top_up = self.start()[0]["topUp"]
+        declined = intent("requires_payment_method", error={"message": "Your card has insufficient funds.", "decline_code": "insufficient_funds"})
+        data = self.action(top_up["id"], "confirm", declined).data
+        self.assertEqual((data["status"], data["failureReason"]), ("pending", "Your card has insufficient funds."))
+        self.assertIn("Card declined (insufficient_funds)", data["events"][-1]["text"])
+        self.assertEqual(balance_cents(self.business, "live"), 0)
+        self.assertEqual(self.action(top_up["id"], "confirm", intent("succeeded")).data["status"], "paid")
+
+    def test_unpaid_top_up_expires_after_5_minutes(self):
+        top_up = self.start()[0]["topUp"]
+        now_a, now_b, retrieve, cancel = self.later(intent("requires_payment_method"))
+        with now_a, now_b, retrieve, cancel as cancelled:
+            data = self.client.get(f"/v1/dashboard/wallet/top-ups/{top_up['id']}/").data
+        self.assertEqual(data["status"], "expired")
+        cancelled.assert_called_once()  # so it can't be paid later
+        self.assertIn("Not paid within 5 minutes", data["events"][-1]["text"])
+        self.assertEqual(self.action(top_up["id"], "confirm", intent("requires_payment_method")).data["status"], "expired")
+
+    def test_paid_at_the_last_second_is_still_added(self):
+        top_up = self.start()[0]["topUp"]
+        now_a, now_b, retrieve, cancel = self.later(intent("succeeded"))
+        with now_a, now_b, retrieve, cancel as cancelled:
+            data = self.client.get(f"/v1/dashboard/wallet/top-ups/{top_up['id']}/").data
+        self.assertEqual(data["status"], "paid")
+        cancelled.assert_not_called()
+        self.assertEqual(balance_cents(self.business, "live"), 5000)
+
+    def test_closing_the_window_cancels_at_stripe(self):
+        top_up = self.start()[0]["topUp"]
+        with patch("public_api.card_payments.stripe.PaymentIntent.cancel") as cancel:
+            data = self.client.post(f"/v1/dashboard/wallet/top-ups/{top_up['id']}/cancel/").data
+        cancel.assert_called_once_with("pi_test_1")
+        self.assertEqual(data["status"], "cancelled")
+
+    def test_browser_can_only_add_known_steps_to_the_log(self):
+        top_up = self.start()[0]["topUp"]
+        url = f"/v1/dashboard/wallet/top-ups/{top_up['id']}/log/"
+        self.assertEqual(self.client.post(url, {"kind": "card_submitted"}, format="json").status_code, 200)
+        self.assertEqual(self.client.post(url, {"kind": "paid"}, format="json").status_code, 400)  # can't claim it's paid
+        self.assertEqual(balance_cents(self.business, "live"), 0)
+        events = self.client.get(f"/v1/dashboard/wallet/top-ups/{top_up['id']}/").data["events"]
+        self.assertEqual((events[-1]["kind"], events[-1]["source"]), ("card_submitted", "browser"))
+
+    def test_other_businesses_cannot_see_a_top_up(self):
+        top_up = self.start()[0]["topUp"]
+        from accounts.tokens import make_token
+
+        other = make_business("other@test.dev")
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {make_token(other)}")
+        self.assertEqual(self.client.get(f"/v1/dashboard/wallet/top-ups/{top_up['id']}/").status_code, 404)
+
+    def test_signed_stripe_webhook_adds_the_money_once(self):
+        top_up = self.start()[0]["topUp"]
+        event = {"id": "evt_1", "type": "payment_intent.succeeded", "data": {"object": {"id": "pi_test_1"}}}
+        with patch("public_api.card_payments.stripe.Webhook.construct_event", return_value=event), \
+                patch("public_api.card_payments.stripe.PaymentIntent.retrieve", return_value=intent("succeeded")):
+            for _ in range(2):  # Stripe may send the same event twice
+                response = Client().post("/v1/stripe/webhook/", b"{}", content_type="application/json", HTTP_STRIPE_SIGNATURE="t=1,v1=x")
+                self.assertEqual(response.status_code, 200)
+        self.assertEqual(balance_cents(self.business, "live"), 5000)
+        self.assertEqual(self.kinds(top_up["id"]).count("webhook"), 1)
+
+    def test_webhook_with_a_bad_signature_is_refused(self):
+        self.start()
+        body = b'{"type": "payment_intent.succeeded"}'
+        response = Client().post("/v1/stripe/webhook/", body, content_type="application/json", HTTP_STRIPE_SIGNATURE="t=1,v1=fake")
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(balance_cents(self.business, "live"), 0)
+
+    def test_admin_sees_every_card_payment(self):
+        top_up = self.start()[0]["topUp"]
+        self.action(top_up["id"], "confirm", intent("succeeded"))
+        from accounts.admin_api import make_admin_token
+        from accounts.models import AerrandAdmin
+
+        admin, _ = AerrandAdmin.objects.get_or_create(username="ops", defaults={"password": "admin-pass-123"})
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {make_admin_token(admin)}")
+        page = self.client.get("/v1/admin/card-payments/").data
+        self.assertEqual((page["total"], page["counts"]["paid"], page["paidTotal"]), (1, 1, 50.0))
+        self.assertEqual(page["rows"][0]["stripeUrl"], "https://dashboard.stripe.com/test/payments/pi_test_1")
+        detail = self.client.get(f"/v1/admin/card-payments/{top_up['id']}/").data
+        self.assertEqual(detail["events"][-1]["kind"], "paid")
+
+
+@override_settings(STRIPE_SECRET_KEY="", STRIPE_PUBLISHABLE_KEY="")
+class TestPageTopUpTests(PublicApiTestCase):
+    """Without Stripe keys, top-ups keep using the fake test payment page (with the same 5-minute window)."""
+
+    def test_without_stripe_keys_the_test_page_is_used(self):
+        from accounts.tokens import make_token
+
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {make_token(self.business)}")
+        data = self.client.post("/v1/dashboard/wallet/top-up/", {"amount": 50, "environment": "live"}, format="json").data
+        self.assertEqual(data["mode"], "test")
+        self.assertTrue(data["checkoutUrl"].startswith("/v1/test-payments/top-up/"))
