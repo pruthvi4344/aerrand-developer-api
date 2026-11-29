@@ -1462,3 +1462,11 @@ class TestPageTopUpTests(PublicApiTestCase):
         data = self.client.post("/v1/dashboard/wallet/top-up/", {"amount": 50, "environment": "live"}, format="json").data
         self.assertEqual(data["mode"], "test")
         self.assertTrue(data["checkoutUrl"].startswith("/v1/test-payments/top-up/"))
+
+
+class ApiIndexTests(TestCase):
+    def test_base_address_shows_a_welcome_not_404(self):
+        for url in ("/", "/v1", "/v1/"):
+            response = self.client.get(url)
+            self.assertEqual(response.status_code, 200, url)
+            self.assertEqual(response.json()["name"], "Aerrand Developer API")
